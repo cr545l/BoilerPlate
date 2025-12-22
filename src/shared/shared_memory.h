@@ -11,12 +11,12 @@ extern "C" {
 /* ============================================================
  * 공유 메모리 설정
  * ============================================================ */
-#define SHM_INPUT_BUFFER_SIZE  (64 * 1024)        /* 64KB: Host -> Client */
-#define SHM_OUTPUT_BUFFER_SIZE (8 * 1024 * 1024)  /* 8MB: Client -> Host */
+#define SHM_INPUT_BUFFER_SIZE  (64 * 1024)         /* 64KB: Host -> Client */
+#define SHM_OUTPUT_BUFFER_SIZE (40 * 1024 * 1024)  /* 40MB: Client -> Host (4K support) */
 
 /* 최대 프레임 크기 (텍스처 할당용) */
-#define SHM_MAX_WIDTH  1920
-#define SHM_MAX_HEIGHT 1080
+#define SHM_MAX_WIDTH  3840
+#define SHM_MAX_HEIGHT 2160
 
 #define SHM_NAME           "Engine_SharedMemory"
 #define SHM_MUTEX_NAME     "Engine_Mutex"

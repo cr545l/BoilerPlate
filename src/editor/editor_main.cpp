@@ -66,6 +66,17 @@ int run_worker() {
                 running = false;
             }
 
+            /* 해상도 변경 감지 및 적용 */
+            int newWidth = shm.data->header.frame_width;
+            int newHeight = shm.data->header.frame_height;
+            if (newWidth > 0 && newHeight > 0) {
+                if (newWidth != engine_get_width(ctx) || newHeight != engine_get_height(ctx)) {
+                    if (engine_resize(ctx, newWidth, newHeight)) {
+                        printf("[Worker] Resized to %dx%d\n", newWidth, newHeight);
+                    }
+                }
+            }
+
             /* IPC 입력 읽기 */
             IpcInputState input;
             if (ipc_read_input(&shm, &input)) {
@@ -195,6 +206,67 @@ private:
     uint32_t m_pid;
 };
 
+/* ============================================================
+ * Resolution/Aspect Ratio Presets
+ * ============================================================ */
+enum class AspectMode {
+    Free,           /* 자유 비율 */
+    FixedRatio,     /* 고정 비율 */
+    FixedResolution /* 고정 해상도 */
+};
+
+struct ResolutionPreset {
+    const char* name;
+    int width;
+    int height;
+    bool isPortrait;  /* 세로모드 여부 */
+};
+
+struct AspectRatioPreset {
+    const char* name;
+    float ratio;  /* width / height */
+};
+
+/* 해상도 프리셋 (가로모드) */
+static const ResolutionPreset g_landscapeResolutions[] = {
+    { "1920x1080 (FHD)", 1920, 1080, false },
+    { "1280x720 (HD)", 1280, 720, false },
+    { "1366x768", 1366, 768, false },
+    { "2560x1440 (QHD)", 2560, 1440, false },
+    { "3840x2160 (4K)", 3840, 2160, false },
+    { "800x600", 800, 600, false },
+    { "1024x768", 1024, 768, false },
+    { "640x480", 640, 480, false },
+};
+
+/* 해상도 프리셋 (세로모드 - 모바일) */
+static const ResolutionPreset g_portraitResolutions[] = {
+    { "1080x1920 (FHD)", 1080, 1920, true },
+    { "720x1280 (HD)", 720, 1280, true },
+    { "1440x2560 (QHD)", 1440, 2560, true },
+    { "1125x2436 (iPhone X)", 1125, 2436, true },
+    { "1170x2532 (iPhone 12)", 1170, 2532, true },
+    { "1080x2340 (Android)", 1080, 2340, true },
+    { "768x1024 (iPad)", 768, 1024, true },
+    { "480x800", 480, 800, true },
+};
+
+/* 비율 프리셋 */
+static const AspectRatioPreset g_aspectRatios[] = {
+    { "16:9", 16.0f / 9.0f },
+    { "16:10", 16.0f / 10.0f },
+    { "4:3", 4.0f / 3.0f },
+    { "21:9 (Ultrawide)", 21.0f / 9.0f },
+    { "9:16 (Portrait)", 9.0f / 16.0f },
+    { "3:4 (Portrait)", 3.0f / 4.0f },
+    { "9:19.5 (iPhone)", 9.0f / 19.5f },
+    { "1:1 (Square)", 1.0f },
+};
+
+static const int g_numLandscapeResolutions = sizeof(g_landscapeResolutions) / sizeof(g_landscapeResolutions[0]);
+static const int g_numPortraitResolutions = sizeof(g_portraitResolutions) / sizeof(g_portraitResolutions[0]);
+static const int g_numAspectRatios = sizeof(g_aspectRatios) / sizeof(g_aspectRatios[0]);
+
 /* Main Process 모드에서 직접 실행 */
 class InProcessRunner {
 public:
@@ -227,6 +299,18 @@ public:
         m_running = false;
 
         printf("[Editor] In-process runner stopped\n");
+    }
+
+    bool resize(int width, int height) {
+        if (!m_running || !m_ctx) return false;
+        if (width <= 0 || height <= 0) return false;
+        if (width == engine_get_width(m_ctx) && height == engine_get_height(m_ctx)) return true;
+
+        bool result = engine_resize(m_ctx, width, height);
+        if (result) {
+            printf("[Editor] In-process runner resized to %dx%d\n", width, height);
+        }
+        return result;
     }
 
     void update() {
@@ -323,12 +407,26 @@ int run_editor() {
     bool autoRestart = true;
     bool useChildProcess = true;  /* Child Process 사용 여부 */
 
+    /* 해상도/비율 설정 */
+    AspectMode aspectMode = AspectMode::Free;
+    int selectedLandscapeRes = 7;  /* 640x480 기본값 */
+    int selectedPortraitRes = 0;
+    int selectedAspectRatio = 0;   /* 16:9 기본값 */
+    bool usePortraitMode = false;
+    int targetWidth = 640;
+    int targetHeight = 480;
+    float targetAspectRatio = 16.0f / 9.0f;
+
     /* 상태 */
     bool isPlaying = false;
     bool workerConnected = false;
     bool crashed = false;
     uint32_t crashCount = 0;
     uint32_t currentWidth = 640, currentHeight = 480, frameNumber = 0;
+
+    /* Game View 영역 크기 (동적 해상도 계산용) */
+    float gameViewWidth = 640.0f;
+    float gameViewHeight = 480.0f;
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
@@ -397,14 +495,34 @@ int run_editor() {
             if (ImGui::BeginMenu("Play")) {
                 if (ImGui::MenuItem("Start", nullptr, false, !isPlaying)) {
                     crashed = false;
+                    /* 시작 해상도 계산 */
+                    int startWidth = targetWidth;
+                    int startHeight = targetHeight;
+                    if (aspectMode == AspectMode::Free) {
+                        startWidth = (int)gameViewWidth;
+                        startHeight = (int)gameViewHeight;
+                    } else if (aspectMode == AspectMode::FixedRatio) {
+                        if (gameViewWidth / gameViewHeight > targetAspectRatio) {
+                            startHeight = (int)gameViewHeight;
+                            startWidth = (int)(gameViewHeight * targetAspectRatio);
+                        } else {
+                            startWidth = (int)gameViewWidth;
+                            startHeight = (int)(gameViewWidth / targetAspectRatio);
+                        }
+                    }
+                    startWidth = startWidth < 64 ? 64 : (startWidth > SHM_MAX_WIDTH ? SHM_MAX_WIDTH : startWidth);
+                    startHeight = startHeight < 64 ? 64 : (startHeight > SHM_MAX_HEIGHT ? SHM_MAX_HEIGHT : startHeight);
+
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
                             shm.data->header.should_exit = false;
+                            shm.data->header.frame_width = startWidth;
+                            shm.data->header.frame_height = startHeight;
                             shm_unlock(&shm);
                         }
                         childProcess.start();
                     } else {
-                        inProcessRunner.start(640, 480);
+                        inProcessRunner.start(startWidth, startHeight);
                     }
                     isPlaying = true;
                 }
@@ -464,14 +582,34 @@ int run_editor() {
             if (!isPlaying) {
                 if (ImGui::Button("Play", ImVec2(-1, 30))) {
                     crashed = false;
+                    /* 시작 해상도 계산 */
+                    int startWidth = targetWidth;
+                    int startHeight = targetHeight;
+                    if (aspectMode == AspectMode::Free) {
+                        startWidth = (int)gameViewWidth;
+                        startHeight = (int)gameViewHeight;
+                    } else if (aspectMode == AspectMode::FixedRatio) {
+                        if (gameViewWidth / gameViewHeight > targetAspectRatio) {
+                            startHeight = (int)gameViewHeight;
+                            startWidth = (int)(gameViewHeight * targetAspectRatio);
+                        } else {
+                            startWidth = (int)gameViewWidth;
+                            startHeight = (int)(gameViewWidth / targetAspectRatio);
+                        }
+                    }
+                    startWidth = startWidth < 64 ? 64 : (startWidth > SHM_MAX_WIDTH ? SHM_MAX_WIDTH : startWidth);
+                    startHeight = startHeight < 64 ? 64 : (startHeight > SHM_MAX_HEIGHT ? SHM_MAX_HEIGHT : startHeight);
+
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
                             shm.data->header.should_exit = false;
+                            shm.data->header.frame_width = startWidth;
+                            shm.data->header.frame_height = startHeight;
                             shm_unlock(&shm);
                         }
                         childProcess.start();
                     } else {
-                        inProcessRunner.start(640, 480);
+                        inProcessRunner.start(startWidth, startHeight);
                     }
                     isPlaying = true;
                 }
@@ -512,13 +650,98 @@ int run_editor() {
 
                 if (autoRestart && crashed && !isPlaying) {
                     crashed = false;
+                    /* 시작 해상도 계산 */
+                    int startWidth = targetWidth;
+                    int startHeight = targetHeight;
+                    if (aspectMode == AspectMode::Free) {
+                        startWidth = (int)gameViewWidth;
+                        startHeight = (int)gameViewHeight;
+                    } else if (aspectMode == AspectMode::FixedRatio) {
+                        if (gameViewWidth / gameViewHeight > targetAspectRatio) {
+                            startHeight = (int)gameViewHeight;
+                            startWidth = (int)(gameViewHeight * targetAspectRatio);
+                        } else {
+                            startWidth = (int)gameViewWidth;
+                            startHeight = (int)(gameViewWidth / targetAspectRatio);
+                        }
+                    }
+                    startWidth = startWidth < 64 ? 64 : (startWidth > SHM_MAX_WIDTH ? SHM_MAX_WIDTH : startWidth);
+                    startHeight = startHeight < 64 ? 64 : (startHeight > SHM_MAX_HEIGHT ? SHM_MAX_HEIGHT : startHeight);
+
                     if (shm_lock(&shm, 100)) {
                         shm.data->header.should_exit = false;
+                        shm.data->header.frame_width = startWidth;
+                        shm.data->header.frame_height = startHeight;
                         shm_unlock(&shm);
                     }
                     childProcess.start();
                     isPlaying = true;
                 }
+            }
+
+            /* 해상도/비율 설정 */
+            ImGui::Separator();
+            ImGui::Text("Resolution:");
+
+            /* Aspect Mode 선택 */
+            const char* aspectModeNames[] = { "Free Aspect", "Fixed Ratio", "Fixed Resolution" };
+            int currentAspectMode = static_cast<int>(aspectMode);
+            if (ImGui::Combo("Mode", &currentAspectMode, aspectModeNames, 3)) {
+                aspectMode = static_cast<AspectMode>(currentAspectMode);
+            }
+
+            if (aspectMode == AspectMode::FixedRatio) {
+                /* 비율 선택 */
+                if (ImGui::BeginCombo("Ratio", g_aspectRatios[selectedAspectRatio].name)) {
+                    for (int i = 0; i < g_numAspectRatios; i++) {
+                        bool isSelected = (selectedAspectRatio == i);
+                        if (ImGui::Selectable(g_aspectRatios[i].name, isSelected)) {
+                            selectedAspectRatio = i;
+                            targetAspectRatio = g_aspectRatios[i].ratio;
+                        }
+                        if (isSelected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            else if (aspectMode == AspectMode::FixedResolution) {
+                /* 가로/세로 모드 선택 */
+                ImGui::Checkbox("Portrait Mode", &usePortraitMode);
+
+                if (!usePortraitMode) {
+                    /* 가로모드 해상도 */
+                    if (ImGui::BeginCombo("Resolution", g_landscapeResolutions[selectedLandscapeRes].name)) {
+                        for (int i = 0; i < g_numLandscapeResolutions; i++) {
+                            bool isSelected = (selectedLandscapeRes == i);
+                            if (ImGui::Selectable(g_landscapeResolutions[i].name, isSelected)) {
+                                selectedLandscapeRes = i;
+                                targetWidth = g_landscapeResolutions[i].width;
+                                targetHeight = g_landscapeResolutions[i].height;
+                            }
+                            if (isSelected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                } else {
+                    /* 세로모드 해상도 */
+                    if (ImGui::BeginCombo("Resolution", g_portraitResolutions[selectedPortraitRes].name)) {
+                        for (int i = 0; i < g_numPortraitResolutions; i++) {
+                            bool isSelected = (selectedPortraitRes == i);
+                            if (ImGui::Selectable(g_portraitResolutions[i].name, isSelected)) {
+                                selectedPortraitRes = i;
+                                targetWidth = g_portraitResolutions[i].width;
+                                targetHeight = g_portraitResolutions[i].height;
+                            }
+                            if (isSelected) ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+            }
+
+            /* 현재/목표 해상도 표시 */
+            if (isPlaying) {
+                ImGui::Text("Rendering: %dx%d", currentWidth, currentHeight);
             }
         }
         ImGui::End();
@@ -526,15 +749,75 @@ int run_editor() {
         /* Viewport */
         ImGui::Begin("Game View");
         {
-            if (workerConnected && currentWidth > 0 && currentHeight > 0) {
-                ImVec2 avail = ImGui::GetContentRegionAvail();
-                float aspect = (float)currentWidth / currentHeight;
-                float w = avail.x;
-                float h = avail.x / aspect;
-                if (h > avail.y) { h = avail.y; w = avail.y * aspect; }
+            ImVec2 avail = ImGui::GetContentRegionAvail();
+            gameViewWidth = avail.x > 0 ? avail.x : 640.0f;
+            gameViewHeight = avail.y > 0 ? avail.y : 480.0f;
 
-                float ox = (avail.x - w) * 0.5f;
-                float oy = (avail.y - h) * 0.5f;
+            /* 동적 해상도 계산 (Free Aspect, Fixed Ratio) */
+            int dynamicWidth = targetWidth;
+            int dynamicHeight = targetHeight;
+
+            switch (aspectMode) {
+                case AspectMode::Free:
+                    /* 창 영역에 꽉 차게 */
+                    dynamicWidth = (int)gameViewWidth;
+                    dynamicHeight = (int)gameViewHeight;
+                    break;
+                case AspectMode::FixedRatio:
+                    /* 선택한 비율에 맞게 창 영역 내 최대 크기 계산 */
+                    if (gameViewWidth / gameViewHeight > targetAspectRatio) {
+                        dynamicHeight = (int)gameViewHeight;
+                        dynamicWidth = (int)(gameViewHeight * targetAspectRatio);
+                    } else {
+                        dynamicWidth = (int)gameViewWidth;
+                        dynamicHeight = (int)(gameViewWidth / targetAspectRatio);
+                    }
+                    break;
+                case AspectMode::FixedResolution:
+                    /* 고정 해상도 사용 */
+                    dynamicWidth = targetWidth;
+                    dynamicHeight = targetHeight;
+                    break;
+            }
+
+            /* 최소/최대 크기 제한 */
+            dynamicWidth = dynamicWidth < 64 ? 64 : (dynamicWidth > SHM_MAX_WIDTH ? SHM_MAX_WIDTH : dynamicWidth);
+            dynamicHeight = dynamicHeight < 64 ? 64 : (dynamicHeight > SHM_MAX_HEIGHT ? SHM_MAX_HEIGHT : dynamicHeight);
+
+            /* 플레이 중일 때 해상도 변경 적용 */
+            if (isPlaying) {
+                if (dynamicWidth != (int)currentWidth || dynamicHeight != (int)currentHeight) {
+                    if (useChildProcess) {
+                        /* Child Process 모드: IPC로 새 해상도 전달 */
+                        if (shm_lock(&shm, 1)) {
+                            shm.data->header.frame_width = dynamicWidth;
+                            shm.data->header.frame_height = dynamicHeight;
+                            shm_unlock(&shm);
+                        }
+                    } else {
+                        /* In-Process 모드: 직접 resize */
+                        inProcessRunner.resize(dynamicWidth, dynamicHeight);
+                    }
+                }
+            }
+
+            if (workerConnected && currentWidth > 0 && currentHeight > 0) {
+                /* Free Aspect: 창 영역 전체 사용, 그 외: 비율 유지 */
+                float w, h, ox, oy;
+                if (aspectMode == AspectMode::Free) {
+                    w = avail.x;
+                    h = avail.y;
+                    ox = 0;
+                    oy = 0;
+                } else {
+                    float displayAspect = (float)currentWidth / currentHeight;
+                    w = avail.x;
+                    h = avail.x / displayAspect;
+                    if (h > avail.y) { h = avail.y; w = avail.y * displayAspect; }
+                    ox = (avail.x - w) * 0.5f;
+                    oy = (avail.y - h) * 0.5f;
+                }
+
                 ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + ox,
                                            ImGui::GetCursorPosY() + oy));
 
@@ -573,11 +856,64 @@ int run_editor() {
                     }
                 }
             } else {
-                ImVec2 avail = ImGui::GetContentRegionAvail();
-                ImVec2 ts = ImGui::CalcTextSize("Press Play to start");
-                ImGui::SetCursorPos(ImVec2((avail.x - ts.x) * 0.5f + ImGui::GetCursorPosX(),
-                                           (avail.y - ts.y) * 0.5f + ImGui::GetCursorPosY()));
-                ImGui::TextDisabled("Press Play to start");
+                /* 플레이 전 미리보기 */
+                float pw, ph, pox, poy;
+
+                if (aspectMode == AspectMode::Free) {
+                    /* Free Aspect: 전체 영역 사용 */
+                    pw = avail.x;
+                    ph = avail.y;
+                    pox = 0;
+                    poy = 0;
+                } else {
+                    /* Fixed Ratio / Fixed Resolution: 비율에 맞게 표시 */
+                    float previewAspect;
+                    if (aspectMode == AspectMode::FixedRatio) {
+                        previewAspect = targetAspectRatio;
+                    } else {
+                        previewAspect = (float)targetWidth / targetHeight;
+                    }
+
+                    pw = avail.x;
+                    ph = avail.x / previewAspect;
+                    if (ph > avail.y) { ph = avail.y; pw = avail.y * previewAspect; }
+                    pox = (avail.x - pw) * 0.5f;
+                    poy = (avail.y - ph) * 0.5f;
+                }
+
+                /* 미리보기 영역 테두리 표시 */
+                ImVec2 cursorPos = ImGui::GetCursorScreenPos();
+                ImVec2 rectMin(cursorPos.x + pox, cursorPos.y + poy);
+                ImVec2 rectMax(rectMin.x + pw, rectMin.y + ph);
+                ImGui::GetWindowDrawList()->AddRect(rectMin, rectMax,
+                    IM_COL32(100, 100, 100, 255), 0.0f, 0, 2.0f);
+
+                /* 중앙 텍스트 */
+                const char* previewText = "Press Play to start";
+                ImVec2 ts = ImGui::CalcTextSize(previewText);
+                float textX = pox + (pw - ts.x) * 0.5f;
+                float textY = poy + (ph - ts.y) * 0.5f;
+                ImGui::SetCursorPos(ImVec2(textX + ImGui::GetWindowContentRegionMin().x,
+                                           textY + ImGui::GetWindowContentRegionMin().y));
+                ImGui::TextDisabled("%s", previewText);
+
+                /* 해상도 정보 표시 */
+                char resInfo[64];
+                if (aspectMode == AspectMode::FixedResolution) {
+                    snprintf(resInfo, sizeof(resInfo), "%dx%d", targetWidth, targetHeight);
+                } else if (aspectMode == AspectMode::FixedRatio) {
+                    snprintf(resInfo, sizeof(resInfo), "%s (%dx%d)",
+                             g_aspectRatios[selectedAspectRatio].name,
+                             dynamicWidth, dynamicHeight);
+                } else {
+                    snprintf(resInfo, sizeof(resInfo), "Free (%dx%d)", dynamicWidth, dynamicHeight);
+                }
+                ImVec2 resTs = ImGui::CalcTextSize(resInfo);
+                float resX = pox + (pw - resTs.x) * 0.5f;
+                float resY = poy + ph - resTs.y - 10;
+                ImGui::SetCursorPos(ImVec2(resX + ImGui::GetWindowContentRegionMin().x,
+                                           resY + ImGui::GetWindowContentRegionMin().y));
+                ImGui::TextDisabled("%s", resInfo);
             }
         }
         ImGui::End();
