@@ -69,6 +69,11 @@ int run_worker() {
                 running = false;
                 shm.data->status = RENDERER_SHUTDOWN;
             }
+            /* 마우스 입력 읽기 */
+            engine_set_mouse_position(ctx, shm.data->mouse_x, shm.data->mouse_y);
+            engine_set_mouse_button(ctx, ENGINE_MOUSE_LEFT, shm.data->mouse_buttons[0]);
+            engine_set_mouse_button(ctx, ENGINE_MOUSE_RIGHT, shm.data->mouse_buttons[1]);
+            engine_set_mouse_button(ctx, ENGINE_MOUSE_MIDDLE, shm.data->mouse_buttons[2]);
             shm_unlock(&shm);
             if (!running) break;
         }
@@ -242,6 +247,13 @@ public:
     int getWidth() const { return m_ctx ? engine_get_width(m_ctx) : 0; }
     int getHeight() const { return m_ctx ? engine_get_height(m_ctx) : 0; }
     uint32_t getFrameNumber() const { return m_ctx ? engine_get_frame_number(m_ctx) : 0; }
+
+    void setMousePosition(int x, int y) {
+        if (m_ctx) engine_set_mouse_position(m_ctx, x, y);
+    }
+    void setMouseButton(int button, bool pressed) {
+        if (m_ctx) engine_set_mouse_button(m_ctx, button, pressed);
+    }
 
 private:
     EngineContext* m_ctx;
@@ -526,9 +538,38 @@ int run_editor() {
                 ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + ox,
                                            ImGui::GetCursorPosY() + oy));
 
+                ImVec2 imagePos = ImGui::GetCursorScreenPos();
                 ImVec2 uv0(0, 0);
                 ImVec2 uv1((float)currentWidth / SHM_MAX_WIDTH, (float)currentHeight / SHM_MAX_HEIGHT);
                 ImGui::Image((ImTextureID)(intptr_t)texture, ImVec2(w, h), uv0, uv1);
+
+                /* Game View 내 마우스 입력 처리 */
+                if (ImGui::IsItemHovered()) {
+                    ImVec2 mousePos = ImGui::GetMousePos();
+                    int mx = (int)((mousePos.x - imagePos.x) / w * currentWidth);
+                    int my = (int)((mousePos.y - imagePos.y) / h * currentHeight);
+                    bool leftBtn = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+                    bool rightBtn = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+                    bool middleBtn = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+
+                    if (useChildProcess) {
+                        /* Child Process 모드: 공유 메모리로 전달 */
+                        if (shm_lock(&shm, 1)) {
+                            shm.data->mouse_x = mx;
+                            shm.data->mouse_y = my;
+                            shm.data->mouse_buttons[0] = leftBtn;
+                            shm.data->mouse_buttons[1] = rightBtn;
+                            shm.data->mouse_buttons[2] = middleBtn;
+                            shm_unlock(&shm);
+                        }
+                    } else {
+                        /* In-Process 모드: 직접 전달 */
+                        inProcessRunner.setMousePosition(mx, my);
+                        inProcessRunner.setMouseButton(ENGINE_MOUSE_LEFT, leftBtn);
+                        inProcessRunner.setMouseButton(ENGINE_MOUSE_RIGHT, rightBtn);
+                        inProcessRunner.setMouseButton(ENGINE_MOUSE_MIDDLE, middleBtn);
+                    }
+                }
             } else {
                 ImVec2 avail = ImGui::GetContentRegionAvail();
                 ImVec2 ts = ImGui::CalcTextSize("Press Play to start");

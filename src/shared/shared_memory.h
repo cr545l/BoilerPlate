@@ -39,6 +39,11 @@ typedef struct {
     bool should_exit;
     bool should_pause;
 
+    /* 입력 상태 (Host -> Client) */
+    int32_t mouse_x;
+    int32_t mouse_y;
+    bool mouse_buttons[3];
+
     uint8_t pixels[SHM_PIXEL_BUFFER_SIZE];
 } SharedFrameData;
 

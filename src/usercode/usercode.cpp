@@ -67,6 +67,21 @@ void usercode_render(EngineContext* ctx) {
     /* 테두리 */
     engine_set_color(ctx, 80, 120, 200, 255);
     engine_draw_rect(ctx, 2, 2, width - 4, height - 4);
+
+    /* 마우스를 따라다니는 사각형 */
+    int mx = engine_get_mouse_x(ctx);
+    int my = engine_get_mouse_y(ctx);
+    bool pressed = engine_get_mouse_button(ctx, ENGINE_MOUSE_LEFT);
+
+    if (pressed) {
+        engine_set_color(ctx, 255, 100, 100, 255);
+    } else {
+        engine_set_color(ctx, 255, 255, 100, 255);
+    }
+    engine_fill_rect(ctx, mx - 15, my - 15, 30, 30);
+
+    engine_set_color(ctx, 255, 255, 255, 255);
+    engine_draw_rect(ctx, mx - 15, my - 15, 30, 30);
 }
 
 void usercode_shutdown(EngineContext* ctx) {

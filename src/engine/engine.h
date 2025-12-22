@@ -58,6 +58,19 @@ ENGINE_API void engine_fill_rect(EngineContext* ctx, int x, int y, int w, int h)
 ENGINE_API float engine_get_time(EngineContext* ctx);
 
 /* ============================================================
+ * 입력 API
+ * ============================================================ */
+#define ENGINE_MOUSE_LEFT   0
+#define ENGINE_MOUSE_RIGHT  1
+#define ENGINE_MOUSE_MIDDLE 2
+
+ENGINE_API void engine_set_mouse_position(EngineContext* ctx, int x, int y);
+ENGINE_API void engine_set_mouse_button(EngineContext* ctx, int button, bool pressed);
+ENGINE_API int engine_get_mouse_x(EngineContext* ctx);
+ENGINE_API int engine_get_mouse_y(EngineContext* ctx);
+ENGINE_API bool engine_get_mouse_button(EngineContext* ctx, int button);
+
+/* ============================================================
  * Window API (SDL 윈도우 관리)
  * ============================================================ */
 typedef struct EngineWindow EngineWindow;
@@ -65,7 +78,7 @@ typedef struct EngineWindow EngineWindow;
 ENGINE_API EngineWindow* engine_window_create(int width, int height, const char* title);
 ENGINE_API void engine_window_destroy(EngineWindow* win);
 ENGINE_API void engine_window_present(EngineWindow* win, EngineContext* ctx);
-ENGINE_API bool engine_window_poll_events(EngineWindow* win);
+ENGINE_API bool engine_window_poll_events(EngineWindow* win, EngineContext* ctx);
 ENGINE_API bool engine_window_should_close(EngineWindow* win);
 
 #ifdef __cplusplus

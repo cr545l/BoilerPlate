@@ -14,6 +14,10 @@ struct EngineContext {
     uint32_t frame_number;
     uint32_t start_ticks;
     bool initialized;
+    /* 입력 상태 */
+    int mouse_x;
+    int mouse_y;
+    bool mouse_buttons[3];
 };
 
 static bool g_sdl_initialized = false;
@@ -133,6 +137,33 @@ float engine_get_time(EngineContext* ctx) {
 }
 
 /* ============================================================
+ * 입력 API
+ * ============================================================ */
+void engine_set_mouse_position(EngineContext* ctx, int x, int y) {
+    if (!ctx) return;
+    ctx->mouse_x = x;
+    ctx->mouse_y = y;
+}
+
+void engine_set_mouse_button(EngineContext* ctx, int button, bool pressed) {
+    if (!ctx || button < 0 || button > 2) return;
+    ctx->mouse_buttons[button] = pressed;
+}
+
+int engine_get_mouse_x(EngineContext* ctx) {
+    return ctx ? ctx->mouse_x : 0;
+}
+
+int engine_get_mouse_y(EngineContext* ctx) {
+    return ctx ? ctx->mouse_y : 0;
+}
+
+bool engine_get_mouse_button(EngineContext* ctx, int button) {
+    if (!ctx || button < 0 || button > 2) return false;
+    return ctx->mouse_buttons[button];
+}
+
+/* ============================================================
  * Window API
  * ============================================================ */
 struct EngineWindow {
@@ -211,7 +242,7 @@ void engine_window_present(EngineWindow* win, EngineContext* ctx) {
     SDL_RenderPresent(win->renderer);
 }
 
-bool engine_window_poll_events(EngineWindow* win) {
+bool engine_window_poll_events(EngineWindow* win, EngineContext* ctx) {
     if (!win) return false;
 
     SDL_Event event;
@@ -221,6 +252,25 @@ bool engine_window_poll_events(EngineWindow* win) {
         }
         if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) {
             win->should_close = true;
+        }
+        if (ctx) {
+            if (event.type == SDL_MOUSEMOTION) {
+                engine_set_mouse_position(ctx, event.motion.x, event.motion.y);
+            }
+            if (event.type == SDL_MOUSEBUTTONDOWN) {
+                int btn = -1;
+                if (event.button.button == SDL_BUTTON_LEFT) btn = ENGINE_MOUSE_LEFT;
+                else if (event.button.button == SDL_BUTTON_RIGHT) btn = ENGINE_MOUSE_RIGHT;
+                else if (event.button.button == SDL_BUTTON_MIDDLE) btn = ENGINE_MOUSE_MIDDLE;
+                if (btn >= 0) engine_set_mouse_button(ctx, btn, true);
+            }
+            if (event.type == SDL_MOUSEBUTTONUP) {
+                int btn = -1;
+                if (event.button.button == SDL_BUTTON_LEFT) btn = ENGINE_MOUSE_LEFT;
+                else if (event.button.button == SDL_BUTTON_RIGHT) btn = ENGINE_MOUSE_RIGHT;
+                else if (event.button.button == SDL_BUTTON_MIDDLE) btn = ENGINE_MOUSE_MIDDLE;
+                if (btn >= 0) engine_set_mouse_button(ctx, btn, false);
+            }
         }
     }
     return !win->should_close;

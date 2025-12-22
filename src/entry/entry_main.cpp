@@ -28,7 +28,7 @@ int main(int argc, char* argv[]) {
 
     float last_time = engine_get_time(ctx);
 
-    while (engine_window_poll_events(window)) {
+    while (engine_window_poll_events(window, ctx)) {
         engine_begin_frame(ctx);
 
         float current_time = engine_get_time(ctx);
