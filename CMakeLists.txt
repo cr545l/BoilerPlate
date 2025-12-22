@@ -106,7 +106,7 @@ add_library(UserCode SHARED
     src/usercode/usercode.cpp
     src/usercode/usercode.h
 )
-target_link_libraries(UserCode PRIVATE EngineLib)
+target_link_libraries(UserCode PRIVATE EngineLib imgui_lib)
 target_compile_definitions(UserCode PRIVATE USERCODE_EXPORTS)
 
 # ============================================================
