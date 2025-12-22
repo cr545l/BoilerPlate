@@ -11,8 +11,18 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_PDB_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_PDB_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/bin)
+set(CMAKE_PDB_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/bin)
 
 include(FetchContent)
+
+# ============================================================
+# Third Party Libraries
+# ============================================================
 
 # GLFW
 FetchContent_Declare(
@@ -38,7 +48,7 @@ set(SDL_TEST OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     imgui
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-    GIT_TAG v1.92.5-docking
+    GIT_TAG v1.91.6-docking
 )
 
 # glad
@@ -69,35 +79,83 @@ target_include_directories(imgui_lib PUBLIC
 )
 target_link_libraries(imgui_lib PUBLIC glfw glad_gl_core_46)
 
-# Main executable (single exe, dual mode)
-add_executable(${PROJECT_NAME}
-    src/main.cpp
-    src/shared_memory.c
-    src/shared_memory.h
+# ============================================================
+# Engine Library (SDL Wrapper) - DLL
+# ============================================================
+add_library(EngineLib SHARED
+    src/engine/engine.c
+    src/engine/engine.h
+)
+target_include_directories(EngineLib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
+)
+target_link_libraries(EngineLib PRIVATE SDL2::SDL2-static)
+target_compile_definitions(EngineLib PRIVATE ENGINE_EXPORTS)
+
+# ============================================================
+# Shared Library (공유 메모리)
+# ============================================================
+add_library(SharedLib STATIC
+    src/shared/shared_memory.c
+    src/shared/shared_memory.h
+)
+target_include_directories(SharedLib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/shared
 )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE
+# ============================================================
+# UserCode DLL
+# ============================================================
+add_library(UserCode SHARED
+    src/usercode/usercode.cpp
+    src/usercode/usercode.h
+)
+target_link_libraries(UserCode PRIVATE EngineLib)
+target_compile_definitions(UserCode PRIVATE USERCODE_EXPORTS)
+
+# ============================================================
+# Editor.exe (GLFW + ImGui + Child Process)
+# ============================================================
+add_executable(Editor
+    src/editor/editor_main.cpp
+)
+target_link_libraries(Editor PRIVATE
+    EngineLib
+    SharedLib
+    UserCode
     glfw
-    SDL2::SDL2-static
     imgui_lib
     glad_gl_core_46
 )
-
-if(WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE opengl32)
-endif()
-
-target_include_directories(${PROJECT_NAME} PRIVATE
+target_include_directories(Editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
+if(WIN32)
+    target_link_libraries(Editor PRIVATE opengl32)
+endif()
 
 # ============================================================
-# VS 솔루션 폴더 구조 설정
+# Entry.exe (단일 프로세스)
+# ============================================================
+add_executable(Entry
+    src/entry/entry_main.cpp
+)
+target_link_libraries(Entry PRIVATE
+    EngineLib
+    UserCode
+    SDL2::SDL2-static
+)
+target_include_directories(Entry PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+# ============================================================
+# VS 솔루션 폴더 구조
 # ============================================================
 
-# 서드파티 라이브러리들
+# 서드파티
 set_target_properties(glfw PROPERTIES FOLDER "ThirdParty/GLFW")
 if(TARGET update_mappings)
     set_target_properties(update_mappings PROPERTIES FOLDER "ThirdParty/GLFW")
@@ -110,12 +168,17 @@ set_target_properties(SDL2-static PROPERTIES FOLDER "ThirdParty/SDL2")
 if(TARGET sdl_headers_copy)
     set_target_properties(sdl_headers_copy PROPERTIES FOLDER "ThirdParty/SDL2")
 endif()
-if(TARGET SDL2_test)
-    set_target_properties(SDL2_test PROPERTIES FOLDER "ThirdParty/SDL2")
-endif()
 
 set_target_properties(imgui_lib PROPERTIES FOLDER "ThirdParty/ImGui")
 set_target_properties(glad_gl_core_46 PROPERTIES FOLDER "ThirdParty/glad")
 
-# 메인 프로젝트
-set_target_properties(${PROJECT_NAME} PROPERTIES FOLDER "Engine")
+# 엔진
+set_target_properties(EngineLib PROPERTIES FOLDER "Engine")
+set_target_properties(SharedLib PROPERTIES FOLDER "Engine")
+
+# 유저코드
+set_target_properties(UserCode PROPERTIES FOLDER "UserCode")
+
+# 실행파일
+set_target_properties(Editor PROPERTIES FOLDER "Executables")
+set_target_properties(Entry PROPERTIES FOLDER "Executables")
