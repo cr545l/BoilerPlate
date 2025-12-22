@@ -131,3 +131,101 @@ float engine_get_time(EngineContext* ctx) {
     if (!ctx) return 0.0f;
     return (SDL_GetTicks() - ctx->start_ticks) / 1000.0f;
 }
+
+/* ============================================================
+ * Window API
+ * ============================================================ */
+struct EngineWindow {
+    SDL_Window* window;
+    SDL_Renderer* renderer;
+    SDL_Texture* texture;
+    int width;
+    int height;
+    bool should_close;
+};
+
+EngineWindow* engine_window_create(int width, int height, const char* title) {
+    if (!g_sdl_initialized) {
+        SDL_SetMainReady();
+        if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+            return NULL;
+        }
+        g_sdl_initialized = true;
+    }
+
+    EngineWindow* win = (EngineWindow*)calloc(1, sizeof(EngineWindow));
+    if (!win) return NULL;
+
+    win->width = width;
+    win->height = height;
+    win->should_close = false;
+
+    win->window = SDL_CreateWindow(
+        title,
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        width, height,
+        SDL_WINDOW_SHOWN
+    );
+    if (!win->window) {
+        free(win);
+        return NULL;
+    }
+
+    win->renderer = SDL_CreateRenderer(win->window, -1, SDL_RENDERER_ACCELERATED);
+    if (!win->renderer) {
+        SDL_DestroyWindow(win->window);
+        free(win);
+        return NULL;
+    }
+
+    win->texture = SDL_CreateTexture(
+        win->renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        width, height
+    );
+    if (!win->texture) {
+        SDL_DestroyRenderer(win->renderer);
+        SDL_DestroyWindow(win->window);
+        free(win);
+        return NULL;
+    }
+
+    return win;
+}
+
+void engine_window_destroy(EngineWindow* win) {
+    if (!win) return;
+    if (win->texture) SDL_DestroyTexture(win->texture);
+    if (win->renderer) SDL_DestroyRenderer(win->renderer);
+    if (win->window) SDL_DestroyWindow(win->window);
+    free(win);
+}
+
+void engine_window_present(EngineWindow* win, EngineContext* ctx) {
+    if (!win || !ctx) return;
+
+    SDL_UpdateTexture(win->texture, NULL, engine_get_pixels(ctx), win->width * 4);
+    SDL_RenderClear(win->renderer);
+    SDL_RenderCopy(win->renderer, win->texture, NULL, NULL);
+    SDL_RenderPresent(win->renderer);
+}
+
+bool engine_window_poll_events(EngineWindow* win) {
+    if (!win) return false;
+
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_QUIT) {
+            win->should_close = true;
+        }
+        if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) {
+            win->should_close = true;
+        }
+    }
+    return !win->should_close;
+}
+
+bool engine_window_should_close(EngineWindow* win) {
+    return win ? win->should_close : true;
+}

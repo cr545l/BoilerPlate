@@ -145,7 +145,6 @@ add_executable(Entry
 target_link_libraries(Entry PRIVATE
     EngineLib
     UserCode
-    SDL2::SDL2-static
 )
 target_include_directories(Entry PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
