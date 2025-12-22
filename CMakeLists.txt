@@ -63,21 +63,21 @@ FetchContent_MakeAvailable(glfw SDL2 imgui glad)
 
 glad_add_library(glad_gl_core_46 REPRODUCIBLE API gl:core=4.6)
 
-# ImGui library
+# ImGui library (SDL2 + OpenGL3 backend)
 add_library(imgui_lib STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_demo.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
 )
 target_include_directories(imgui_lib PUBLIC
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
-target_link_libraries(imgui_lib PUBLIC glfw glad_gl_core_46)
+target_link_libraries(imgui_lib PUBLIC SDL2::SDL2-static glad_gl_core_46)
 
 # ============================================================
 # Engine Library (SDL Wrapper) - DLL
@@ -116,7 +116,7 @@ target_link_libraries(UserCode PRIVATE EngineLib)
 target_compile_definitions(UserCode PRIVATE USERCODE_EXPORTS)
 
 # ============================================================
-# Editor.exe (GLFW + ImGui + Child Process)
+# Editor.exe (SDL2 + ImGui + OpenGL)
 # ============================================================
 add_executable(Editor
     src/editor/editor_main.cpp
@@ -125,7 +125,7 @@ target_link_libraries(Editor PRIVATE
     EngineLib
     SharedLib
     UserCode
-    glfw
+    SDL2::SDL2-static
     imgui_lib
     glad_gl_core_46
 )

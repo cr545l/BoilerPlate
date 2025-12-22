@@ -129,12 +129,13 @@ int run_worker() {
 }
 
 /* ============================================================
- * Editor UI (GLFW + ImGui)
+ * Editor UI (SDL2 + ImGui + OpenGL)
  * ============================================================ */
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 #include <glad/gl.h>
-#include <GLFW/glfw3.h>
 #include <imgui.h>
-#include <imgui_impl_glfw.h>
+#include <imgui_impl_sdl2.h>
 #include <imgui_impl_opengl3.h>
 
 /* Child Process 관리 */
@@ -350,31 +351,51 @@ private:
 int run_editor() {
     printf("[Editor] Starting...\n");
 
-    if (!glfwInit()) {
-        fprintf(stderr, "[Editor] GLFW init failed\n");
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) < 0) {
+        fprintf(stderr, "[Editor] SDL init failed: %s\n", SDL_GetError());
         return -1;
     }
 
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    /* OpenGL 속성 설정 */
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 
-    GLFWwindow* window = glfwCreateWindow(1280, 720, "Editor", nullptr, nullptr);
+    SDL_Window* window = SDL_CreateWindow(
+        "Editor",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        1280, 720,
+        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
+    );
     if (!window) {
-        fprintf(stderr, "[Editor] Window creation failed\n");
-        glfwTerminate();
+        fprintf(stderr, "[Editor] Window creation failed: %s\n", SDL_GetError());
+        SDL_Quit();
         return -1;
     }
 
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
+    SDL_GLContext glContext = SDL_GL_CreateContext(window);
+    if (!glContext) {
+        fprintf(stderr, "[Editor] OpenGL context creation failed: %s\n", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return -1;
+    }
 
-    if (!gladLoadGL(glfwGetProcAddress)) {
+    SDL_GL_MakeCurrent(window, glContext);
+    SDL_GL_SetSwapInterval(1);  /* VSync */
+
+    if (!gladLoadGL((GLADloadfunc)SDL_GL_GetProcAddress)) {
         fprintf(stderr, "[Editor] OpenGL load failed\n");
-        glfwDestroyWindow(window);
-        glfwTerminate();
+        SDL_GL_DeleteContext(glContext);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
         return -1;
     }
+
+    printf("[Editor] OpenGL %s\n", glGetString(GL_VERSION));
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -383,7 +404,7 @@ int run_editor() {
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
 
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplSDL2_InitForOpenGL(window, glContext);
     ImGui_ImplOpenGL3_Init("#version 460");
 
     /* 공유 메모리 (Child Process 모드용) */
@@ -428,8 +449,20 @@ int run_editor() {
     float gameViewWidth = 640.0f;
     float gameViewHeight = 480.0f;
 
-    while (!glfwWindowShouldClose(window)) {
-        glfwPollEvents();
+    bool running = true;
+    while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL2_ProcessEvent(&event);
+            if (event.type == SDL_QUIT) {
+                running = false;
+            }
+            if (event.type == SDL_WINDOWEVENT &&
+                event.window.event == SDL_WINDOWEVENT_CLOSE &&
+                event.window.windowID == SDL_GetWindowID(window)) {
+                running = false;
+            }
+        }
 
         /* 프레임 업데이트 */
         if (isPlaying) {
@@ -482,14 +515,15 @@ int run_editor() {
         }
 
         ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
         /* 메뉴바 */
         if (ImGui::BeginMainMenuBar()) {
             if (ImGui::BeginMenu("File")) {
-                if (ImGui::MenuItem("Exit"))
-                    glfwSetWindowShouldClose(window, true);
+                if (ImGui::MenuItem("Exit")) {
+                    running = false;
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Play")) {
@@ -920,13 +954,13 @@ int run_editor() {
 
         ImGui::Render();
         int dw, dh;
-        glfwGetFramebufferSize(window, &dw, &dh);
+        SDL_GL_GetDrawableSize(window, &dw, &dh);
         glViewport(0, 0, dw, dh);
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-        glfwSwapBuffers(window);
+        SDL_GL_SwapWindow(window);
     }
 
     /* 종료 처리 */
@@ -943,11 +977,12 @@ int run_editor() {
 
     glDeleteTextures(1, &texture);
     ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
-    glfwDestroyWindow(window);
-    glfwTerminate();
+    SDL_GL_DeleteContext(glContext);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
 
     if (shmCreated) {
         shm_disconnect(&shm);
