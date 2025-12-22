@@ -14,16 +14,6 @@ include(FetchContent)
 # Third Party Libraries
 # ============================================================
 
-# GLFW
-FetchContent_Declare(
-    glfw
-    GIT_REPOSITORY https://github.com/glfw/glfw.git
-    GIT_TAG 3.4
-)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-
 # SDL2
 FetchContent_Declare(
     SDL2
@@ -49,7 +39,6 @@ FetchContent_Declare(
     SOURCE_SUBDIR cmake
 )
 
-FetchContent_MakeAvailable(glfw SDL2 imgui glad)
 
 glad_add_library(glad_gl_core_46 REPRODUCIBLE API gl:core=4.6)
 
@@ -147,14 +136,6 @@ target_include_directories(Entry PRIVATE
 # ============================================================
 
 # 서드파티
-set_target_properties(glfw PROPERTIES FOLDER "ThirdParty/GLFW")
-if(TARGET update_mappings)
-    set_target_properties(update_mappings PROPERTIES FOLDER "ThirdParty/GLFW")
-endif()
-if(TARGET uninstall)
-    set_target_properties(uninstall PROPERTIES FOLDER "ThirdParty/GLFW")
-endif()
-
 set_target_properties(SDL2-static PROPERTIES FOLDER "ThirdParty/SDL2")
 if(TARGET sdl_headers_copy)
     set_target_properties(sdl_headers_copy PROPERTIES FOLDER "ThirdParty/SDL2")
