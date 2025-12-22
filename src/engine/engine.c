@@ -72,6 +72,39 @@ void engine_destroy(EngineContext* ctx) {
     free(ctx);
 }
 
+bool engine_resize(EngineContext* ctx, int width, int height) {
+    if (!ctx || width <= 0 || height <= 0) return false;
+
+    /* 기존 리소스 해제 */
+    if (ctx->renderer) {
+        SDL_DestroyRenderer(ctx->renderer);
+        ctx->renderer = NULL;
+    }
+    if (ctx->surface) {
+        SDL_FreeSurface(ctx->surface);
+        ctx->surface = NULL;
+    }
+
+    /* 새 크기로 Surface 재생성 */
+    ctx->surface = SDL_CreateRGBSurfaceWithFormat(
+        0, width, height, 32, SDL_PIXELFORMAT_RGBA32
+    );
+    if (!ctx->surface) {
+        return false;
+    }
+
+    ctx->renderer = SDL_CreateSoftwareRenderer(ctx->surface);
+    if (!ctx->renderer) {
+        SDL_FreeSurface(ctx->surface);
+        ctx->surface = NULL;
+        return false;
+    }
+
+    ctx->width = width;
+    ctx->height = height;
+    return true;
+}
+
 void engine_begin_frame(EngineContext* ctx) {
     if (!ctx || !ctx->initialized) return;
     ctx->frame_number++;
@@ -195,7 +228,7 @@ EngineWindow* engine_window_create(int width, int height, const char* title) {
         title,
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         width, height,
-        SDL_WINDOW_SHOWN
+        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
     );
     if (!win->window) {
         free(win);
@@ -225,6 +258,31 @@ EngineWindow* engine_window_create(int width, int height, const char* title) {
     return win;
 }
 
+bool engine_window_resize(EngineWindow* win, int width, int height) {
+    if (!win || width <= 0 || height <= 0) return false;
+
+    /* 기존 텍스처 해제 */
+    if (win->texture) {
+        SDL_DestroyTexture(win->texture);
+        win->texture = NULL;
+    }
+
+    /* 새 크기로 텍스처 재생성 */
+    win->texture = SDL_CreateTexture(
+        win->renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        width, height
+    );
+    if (!win->texture) {
+        return false;
+    }
+
+    win->width = width;
+    win->height = height;
+    return true;
+}
+
 void engine_window_destroy(EngineWindow* win) {
     if (!win) return;
     if (win->texture) SDL_DestroyTexture(win->texture);
@@ -252,6 +310,20 @@ bool engine_window_poll_events(EngineWindow* win, EngineContext* ctx) {
         }
         if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE) {
             win->should_close = true;
+        }
+        /* 창 크기 변경 이벤트 처리 */
+        if (event.type == SDL_WINDOWEVENT) {
+            if (event.window.event == SDL_WINDOWEVENT_RESIZED ||
+                event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                int new_width = event.window.data1;
+                int new_height = event.window.data2;
+
+                /* 텍스처 및 컨텍스트 리사이즈 */
+                engine_window_resize(win, new_width, new_height);
+                if (ctx) {
+                    engine_resize(ctx, new_width, new_height);
+                }
+            }
         }
         if (ctx) {
             if (event.type == SDL_MOUSEMOTION) {

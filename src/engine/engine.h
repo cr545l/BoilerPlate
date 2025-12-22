@@ -24,9 +24,10 @@ extern "C" {
  * ============================================================ */
 typedef struct EngineContext EngineContext;
 
-/* 컨텍스트 생성/해제 */
+/* 컨텍스트 생성/해제/리사이즈 */
 ENGINE_API EngineContext* engine_create(int width, int height);
 ENGINE_API void engine_destroy(EngineContext* ctx);
+ENGINE_API bool engine_resize(EngineContext* ctx, int width, int height);
 
 /* 프레임 시작/종료 */
 ENGINE_API void engine_begin_frame(EngineContext* ctx);
@@ -77,6 +78,7 @@ typedef struct EngineWindow EngineWindow;
 
 ENGINE_API EngineWindow* engine_window_create(int width, int height, const char* title);
 ENGINE_API void engine_window_destroy(EngineWindow* win);
+ENGINE_API bool engine_window_resize(EngineWindow* win, int width, int height);
 ENGINE_API void engine_window_present(EngineWindow* win, EngineContext* ctx);
 ENGINE_API bool engine_window_poll_events(EngineWindow* win, EngineContext* ctx);
 ENGINE_API bool engine_window_should_close(EngineWindow* win);
