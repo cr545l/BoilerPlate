@@ -39,10 +39,22 @@ FetchContent_Declare(
     SOURCE_SUBDIR cmake
 )
 
+# bgfx.cmake (bgfx + bx + bimg)
+FetchContent_Declare(
+    bgfx
+    GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
+    GIT_TAG v1.129.8958-499
+)
+set(BGFX_BUILD_TOOLS ON CACHE BOOL "" FORCE)
+set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
+set(BGFX_CUSTOM_TARGETS OFF CACHE BOOL "" FORCE)
+
+FetchContent_MakeAvailable(SDL2 imgui glad bgfx)
 
 glad_add_library(glad_gl_core_46 REPRODUCIBLE API gl:core=4.6)
 
-# ImGui library (SDL2 + OpenGL3 backend)
+# ImGui library (core + SDL2 backend)
 add_library(imgui_lib STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -50,25 +62,28 @@ add_library(imgui_lib STATIC
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
 )
 target_include_directories(imgui_lib PUBLIC
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
-target_link_libraries(imgui_lib PUBLIC SDL2::SDL2-static glad_gl_core_46)
+target_link_libraries(imgui_lib PUBLIC SDL2::SDL2-static)
 
 # ============================================================
-# Engine Library (SDL Wrapper) - DLL
+# Engine Library (SDL + bgfx + ImGui bgfx backend) - DLL
 # ============================================================
 add_library(EngineLib SHARED
-    src/engine/engine.c
+    src/engine/engine.cpp
     src/engine/engine.h
+    src/engine/bgfx-imgui/imgui_impl_bgfx.cpp
+    src/engine/bgfx-imgui/imgui_impl_bgfx.h
 )
 target_include_directories(EngineLib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/bgfx-imgui
+    ${imgui_SOURCE_DIR}
 )
-target_link_libraries(EngineLib PRIVATE SDL2::SDL2-static)
+target_link_libraries(EngineLib PRIVATE SDL2::SDL2-static bgfx bx bimg imgui_lib)
 target_compile_definitions(EngineLib PRIVATE ENGINE_EXPORTS)
 
 # ============================================================
@@ -95,7 +110,7 @@ target_link_libraries(UserCode PRIVATE EngineLib)
 target_compile_definitions(UserCode PRIVATE USERCODE_EXPORTS)
 
 # ============================================================
-# Editor.exe (SDL2 + ImGui + OpenGL)
+# Editor.exe (SDL2 + ImGui) - bgfx는 EngineLib을 통해 사용
 # ============================================================
 add_executable(Editor
     src/editor/editor_main.cpp
@@ -106,16 +121,12 @@ target_link_libraries(Editor PRIVATE
     UserCode
     SDL2::SDL2-static
     imgui_lib
-    glad_gl_core_46
 )
 target_include_directories(Editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
-if(WIN32)
-    target_link_libraries(Editor PRIVATE opengl32)
-endif()
 
 # ============================================================
 # Entry.exe (단일 프로세스)
@@ -143,6 +154,26 @@ endif()
 
 set_target_properties(imgui_lib PROPERTIES FOLDER "ThirdParty/ImGui")
 set_target_properties(glad_gl_core_46 PROPERTIES FOLDER "ThirdParty/glad")
+
+# bgfx
+if(TARGET bgfx)
+    set_target_properties(bgfx PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
+if(TARGET bx)
+    set_target_properties(bx PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
+if(TARGET bimg)
+    set_target_properties(bimg PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
+if(TARGET bimg_decode)
+    set_target_properties(bimg_decode PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
+if(TARGET bimg_encode)
+    set_target_properties(bimg_encode PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
+if(TARGET astc-encoder)
+    set_target_properties(astc-encoder PROPERTIES FOLDER "ThirdParty/bgfx")
+endif()
 
 # 엔진
 set_target_properties(EngineLib PROPERTIES FOLDER "Engine")

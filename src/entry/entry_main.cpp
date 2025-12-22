@@ -22,6 +22,9 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
+    /* 3D API를 위해 Context와 Window 연결 */
+    engine_bind_window(ctx, window);
+
     usercode_init(ctx);
 
     printf("[Entry] Running (%dx%d)\n", WIDTH, HEIGHT);

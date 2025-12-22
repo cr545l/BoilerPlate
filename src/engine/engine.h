@@ -83,6 +83,88 @@ ENGINE_API void engine_window_present(EngineWindow* win, EngineContext* ctx);
 ENGINE_API bool engine_window_poll_events(EngineWindow* win, EngineContext* ctx);
 ENGINE_API bool engine_window_should_close(EngineWindow* win);
 
+/* Context-Window 연결 (3D API에서 사용) */
+ENGINE_API void engine_bind_window(EngineContext* ctx, EngineWindow* win);
+ENGINE_API EngineWindow* engine_get_window(EngineContext* ctx);
+
+/* ============================================================
+ * bgfx 래퍼 API (Editor에서 사용)
+ * ============================================================ */
+
+/* bgfx 초기화/종료 */
+ENGINE_API bool engine_bgfx_init(void* nativeWindowHandle, int width, int height);
+ENGINE_API void engine_bgfx_shutdown(void);
+ENGINE_API void engine_bgfx_reset(int width, int height);
+ENGINE_API uint32_t engine_bgfx_frame(void);
+ENGINE_API const char* engine_bgfx_get_renderer_name(void);
+
+/* bgfx 뷰 설정 */
+ENGINE_API void engine_bgfx_set_view_clear(uint8_t viewId, uint32_t rgba, float depth);
+ENGINE_API void engine_bgfx_set_view_rect(uint8_t viewId, int x, int y, int w, int h);
+ENGINE_API void engine_bgfx_touch(uint8_t viewId);
+
+/* bgfx 텍스처 */
+ENGINE_API uint16_t engine_bgfx_create_texture(int width, int height);
+ENGINE_API void engine_bgfx_update_texture(uint16_t handle, int width, int height, const void* data);
+ENGINE_API void engine_bgfx_destroy_texture(uint16_t handle);
+
+/* ImGui 컨텍스트 공유 (Editor에서 호출) */
+ENGINE_API void engine_imgui_set_context(void* ctx);
+
+/* ============================================================
+ * 3D 렌더링 API (bgfx 래핑)
+ * ============================================================ */
+
+/* 핸들 타입 (내부적으로 bgfx 핸들 사용) */
+typedef struct { uint16_t idx; } EngineMesh;
+typedef struct { uint16_t idx; } EngineShader;
+typedef struct { uint16_t idx; } EngineTexture;
+typedef struct { uint16_t idx; } EngineUniform;
+
+#define ENGINE_INVALID_HANDLE { UINT16_MAX }
+
+/* 뷰/카메라 설정 */
+ENGINE_API void engine3d_set_view(EngineContext* ctx,
+    float eyeX, float eyeY, float eyeZ,
+    float atX, float atY, float atZ,
+    float upX, float upY, float upZ);
+
+ENGINE_API void engine3d_set_projection(EngineContext* ctx,
+    float fovY, float aspect, float nearZ, float farZ);
+
+ENGINE_API void engine3d_set_ortho(EngineContext* ctx,
+    float left, float right, float bottom, float top, float nearZ, float farZ);
+
+/* 변환 행렬 */
+ENGINE_API void engine3d_set_transform(EngineContext* ctx,
+    float posX, float posY, float posZ,
+    float rotX, float rotY, float rotZ,
+    float scaleX, float scaleY, float scaleZ);
+
+ENGINE_API void engine3d_set_transform_matrix(EngineContext* ctx, const float* mtx);
+
+/* 메시 생성/삭제 */
+ENGINE_API EngineMesh engine3d_create_mesh(
+    const float* vertices, uint32_t vertexCount, uint32_t vertexStride,
+    const uint16_t* indices, uint32_t indexCount);
+
+ENGINE_API void engine3d_destroy_mesh(EngineMesh mesh);
+
+/* 내장 메시 */
+ENGINE_API EngineMesh engine3d_create_cube(float size);
+ENGINE_API EngineMesh engine3d_create_plane(float width, float height);
+
+/* 텍스처 */
+ENGINE_API EngineTexture engine3d_create_texture(int width, int height, const void* data);
+ENGINE_API void engine3d_destroy_texture(EngineTexture tex);
+
+/* 렌더링 */
+ENGINE_API void engine3d_begin(EngineContext* ctx);
+ENGINE_API void engine3d_clear(EngineContext* ctx, uint32_t rgba, float depth);
+ENGINE_API void engine3d_draw_mesh(EngineContext* ctx, EngineMesh mesh, uint32_t color);
+ENGINE_API void engine3d_draw_mesh_textured(EngineContext* ctx, EngineMesh mesh, EngineTexture tex);
+ENGINE_API void engine3d_end(EngineContext* ctx);
+
 #ifdef __cplusplus
 }
 #endif

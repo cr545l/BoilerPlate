@@ -3,87 +3,71 @@
 #include <cmath>
 
 /* ============================================================
- * 샘플 유저 코드
- * - Engine API를 사용하여 렌더링
+ * 3D 렌더링 샘플 유저 코드
+ * - Engine 3D API를 사용하여 회전하는 큐브 렌더링
  * ============================================================ */
 
+static EngineMesh g_cube = ENGINE_INVALID_HANDLE;
+static float g_rotation = 0.0f;
+
 void usercode_init(EngineContext* ctx) {
-    /* 초기화 로직 */
+    /* 큐브 메시 생성 */
+    g_cube = engine3d_create_cube(1.0f);
 }
 
 void usercode_update(EngineContext* ctx, float delta_time) {
-    /* 업데이트 로직 */
+    /* 회전 업데이트 */
+    g_rotation += delta_time;
 }
 
 void usercode_render(EngineContext* ctx) {
     int width = engine_get_width(ctx);
     int height = engine_get_height(ctx);
-    float t = engine_get_time(ctx);
+    float aspect = (float)width / (float)height;
 
-    /* 배경 */
-    engine_set_color(ctx, 20, 25, 35, 255);
-    engine_clear(ctx);
+    /* 3D 렌더링 시작 */
+    engine3d_begin(ctx);
 
-    /* 그리드 */
-    engine_set_color(ctx, 40, 45, 55, 255);
-    for (int x = 0; x < width; x += 32) {
-        engine_draw_line(ctx, x, 0, x, height);
-    }
-    for (int y = 0; y < height; y += 32) {
-        engine_draw_line(ctx, 0, y, width, y);
-    }
+    /* 화면 클리어 (진한 파란색) */
+    engine3d_clear(ctx, 0x303050FF, 1.0f);
 
-    /* 회전하는 사각형들 */
-    int cx = width / 2;
-    int cy = height / 2;
+    /* 카메라 설정 */
+    engine3d_set_view(ctx,
+        0.0f, 2.0f, -5.0f,   /* eye position */
+        0.0f, 0.0f, 0.0f,    /* look at */
+        0.0f, 1.0f, 0.0f);   /* up vector */
 
-    for (int i = 0; i < 8; i++) {
-        float angle = t + i * (3.14159f / 4);
-        float radius = 80.0f + sinf(t * 2 + i) * 30.0f;
+    engine3d_set_projection(ctx, 60.0f, aspect, 0.1f, 100.0f);
 
-        int x = cx + (int)(cosf(angle) * radius) - 20;
-        int y = cy + (int)(sinf(angle) * radius) - 20;
+    /* 회전하는 큐브 그리기 */
+    engine3d_set_transform(ctx,
+        0.0f, 0.0f, 0.0f,             /* position */
+        g_rotation * 0.5f, g_rotation, 0.0f,  /* rotation */
+        1.0f, 1.0f, 1.0f);            /* scale */
 
-        int r = (int)((sinf(t + i * 0.5f) + 1) * 100 + 55);
-        int g = (int)((sinf(t + i * 0.5f + 2.0f) + 1) * 100 + 55);
-        int b = (int)((sinf(t + i * 0.5f + 4.0f) + 1) * 100 + 55);
+    engine3d_draw_mesh(ctx, g_cube, 0xFF8080FF);  /* 빨간색 */
 
-        engine_set_color(ctx, r, g, b, 255);
-        engine_fill_rect(ctx, x, y, 40, 40);
-    }
+    /* 두 번째 큐브 (왼쪽) */
+    engine3d_set_transform(ctx,
+        -2.5f, 0.0f, 0.0f,
+        -g_rotation, g_rotation * 0.7f, 0.0f,
+        0.7f, 0.7f, 0.7f);
 
-    /* 중앙 원 (선으로 근사) */
-    engine_set_color(ctx, 100, 180, 255, 255);
-    int px = cx + 50, py = cy;
-    for (int i = 1; i <= 32; i++) {
-        float a = (i / 32.0f) * 2 * 3.14159f;
-        int nx = cx + (int)(cosf(a) * 50);
-        int ny = cy + (int)(sinf(a) * 50);
-        engine_draw_line(ctx, px, py, nx, ny);
-        px = nx;
-        py = ny;
-    }
+    engine3d_draw_mesh(ctx, g_cube, 0x80FF80FF);  /* 녹색 */
 
-    /* 테두리 */
-    engine_set_color(ctx, 80, 120, 200, 255);
-    engine_draw_rect(ctx, 2, 2, width - 4, height - 4);
+    /* 세 번째 큐브 (오른쪽) */
+    engine3d_set_transform(ctx,
+        2.5f, 0.0f, 0.0f,
+        g_rotation * 1.3f, -g_rotation, 0.0f,
+        0.7f, 0.7f, 0.7f);
 
-    /* 마우스를 따라다니는 사각형 */
-    int mx = engine_get_mouse_x(ctx);
-    int my = engine_get_mouse_y(ctx);
-    bool pressed = engine_get_mouse_button(ctx, ENGINE_MOUSE_LEFT);
+    engine3d_draw_mesh(ctx, g_cube, 0x8080FFFF);  /* 파란색 */
 
-    if (pressed) {
-        engine_set_color(ctx, 255, 100, 100, 255);
-    } else {
-        engine_set_color(ctx, 255, 255, 100, 255);
-    }
-    engine_fill_rect(ctx, mx - 15, my - 15, 30, 30);
-
-    engine_set_color(ctx, 255, 255, 255, 255);
-    engine_draw_rect(ctx, mx - 15, my - 15, 30, 30);
+    /* 3D 렌더링 종료 */
+    engine3d_end(ctx);
 }
 
 void usercode_shutdown(EngineContext* ctx) {
-    /* 정리 로직 */
+    /* 메시 해제 */
+    engine3d_destroy_mesh(g_cube);
 }

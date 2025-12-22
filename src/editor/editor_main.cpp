@@ -129,14 +129,14 @@ int run_worker() {
 }
 
 /* ============================================================
- * Editor UI (SDL2 + ImGui + OpenGL)
+ * Editor UI (SDL2 + ImGui + bgfx via EngineLib)
  * ============================================================ */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
-#include <glad/gl.h>
+#include <SDL_syswm.h>
 #include <imgui.h>
 #include <imgui_impl_sdl2.h>
-#include <imgui_impl_opengl3.h>
+#include "engine/bgfx-imgui/imgui_impl_bgfx.h"
 
 /* Child Process 관리 */
 class WorkerProcessManager {
@@ -268,7 +268,8 @@ static const int g_numLandscapeResolutions = sizeof(g_landscapeResolutions) / si
 static const int g_numPortraitResolutions = sizeof(g_portraitResolutions) / sizeof(g_portraitResolutions[0]);
 static const int g_numAspectRatios = sizeof(g_aspectRatios) / sizeof(g_aspectRatios[0]);
 
-/* Main Process 모드에서 직접 실행 */
+/* Main Process 모드에서 직접 실행 (EngineContext 소프트웨어 렌더링) */
+/* 주의: InProcess 모드는 2D만 지원. 3D는 Child Process 모드 사용 */
 class InProcessRunner {
 public:
     InProcessRunner() : m_ctx(nullptr), m_running(false), m_lastTime(0) {}
@@ -287,7 +288,7 @@ public:
         m_running = true;
         m_lastTime = engine_get_time(m_ctx);
 
-        printf("[Editor] In-process runner started (%dx%d)\n", width, height);
+        printf("[Editor] In-process runner started (%dx%d) [2D only]\n", width, height);
         return true;
     }
 
@@ -357,18 +358,14 @@ int run_editor() {
         return -1;
     }
 
-    /* OpenGL 속성 설정 */
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    int windowWidth = 1280;
+    int windowHeight = 720;
 
     SDL_Window* window = SDL_CreateWindow(
         "Editor",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        1280, 720,
-        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
+        windowWidth, windowHeight,
+        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI
     );
     if (!window) {
         fprintf(stderr, "[Editor] Window creation failed: %s\n", SDL_GetError());
@@ -376,49 +373,53 @@ int run_editor() {
         return -1;
     }
 
-    SDL_GLContext glContext = SDL_GL_CreateContext(window);
-    if (!glContext) {
-        fprintf(stderr, "[Editor] OpenGL context creation failed: %s\n", SDL_GetError());
+    /* bgfx 초기화 (EngineLib을 통해) */
+    SDL_SysWMinfo wmi;
+    SDL_VERSION(&wmi.version);
+    if (!SDL_GetWindowWMInfo(window, &wmi)) {
+        fprintf(stderr, "[Editor] SDL_GetWindowWMInfo failed\n");
         SDL_DestroyWindow(window);
         SDL_Quit();
         return -1;
     }
 
-    SDL_GL_MakeCurrent(window, glContext);
-    SDL_GL_SetSwapInterval(1);  /* VSync */
+#ifdef _WIN32
+    void* nwh = wmi.info.win.window;
+#else
+    void* nwh = nullptr;
+#endif
 
-    if (!gladLoadGL((GLADloadfunc)SDL_GL_GetProcAddress)) {
-        fprintf(stderr, "[Editor] OpenGL load failed\n");
-        SDL_GL_DeleteContext(glContext);
+    if (!engine_bgfx_init(nwh, windowWidth, windowHeight)) {
+        fprintf(stderr, "[Editor] bgfx init failed\n");
         SDL_DestroyWindow(window);
         SDL_Quit();
         return -1;
     }
 
-    printf("[Editor] OpenGL %s\n", glGetString(GL_VERSION));
+    printf("[Editor] bgfx initialized (renderer: %s)\n",
+           engine_bgfx_get_renderer_name());
 
+    /* ImGui 초기화 */
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+
+    /* EngineLib에 ImGui 컨텍스트 공유 */
+    engine_imgui_set_context(ImGui::GetCurrentContext());
+
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     ImGui::StyleColorsDark();
 
-    ImGui_ImplSDL2_InitForOpenGL(window, glContext);
-    ImGui_ImplOpenGL3_Init("#version 460");
+    ImGui_ImplSDL2_InitForOther(window);
+    ImGui_Implbgfx_Init(255);  /* View 255 for ImGui */
 
     /* 공유 메모리 (Child Process 모드용) */
     SharedMemory shm;
     bool shmCreated = shm_create_host(&shm);
 
-    /* 텍스처 */
-    GLuint texture;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SHM_MAX_WIDTH, SHM_MAX_HEIGHT,
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    /* bgfx 텍스처 (프리뷰용) */
+    uint16_t previewTextureHandle = engine_bgfx_create_texture(SHM_MAX_WIDTH, SHM_MAX_HEIGHT);
 
     /* 실행 관리자들 */
     WorkerProcessManager childProcess;
@@ -464,6 +465,15 @@ int run_editor() {
             }
         }
 
+        /* 윈도우 리사이즈 처리 */
+        int newWidth, newHeight;
+        SDL_GetWindowSize(window, &newWidth, &newHeight);
+        if (newWidth != windowWidth || newHeight != windowHeight) {
+            windowWidth = newWidth;
+            windowHeight = newHeight;
+            engine_bgfx_reset(windowWidth, windowHeight);
+        }
+
         /* 프레임 업데이트 */
         if (isPlaying) {
             if (useChildProcess) {
@@ -476,10 +486,9 @@ int run_editor() {
                             currentHeight = output.height;
                             frameNumber = output.frame_number;
 
-                            glBindTexture(GL_TEXTURE_2D, texture);
-                            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
-                                            currentWidth, currentHeight,
-                                            GL_RGBA, GL_UNSIGNED_BYTE, output.pixels);
+                            /* bgfx 텍스처 업데이트 */
+                            engine_bgfx_update_texture(previewTextureHandle,
+                                currentWidth, currentHeight, output.pixels);
 
                             workerConnected = true;
                         }
@@ -505,16 +514,16 @@ int run_editor() {
 
                 uint8_t* pixels = inProcessRunner.getPixels();
                 if (pixels && currentWidth > 0 && currentHeight > 0) {
-                    glBindTexture(GL_TEXTURE_2D, texture);
-                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
-                                    currentWidth, currentHeight,
-                                    GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                    /* bgfx 텍스처 업데이트 */
+                    engine_bgfx_update_texture(previewTextureHandle,
+                        currentWidth, currentHeight, pixels);
                     workerConnected = true;
                 }
             }
         }
 
-        ImGui_ImplOpenGL3_NewFrame();
+        /* ImGui 프레임 시작 */
+        ImGui_Implbgfx_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
@@ -858,7 +867,7 @@ int run_editor() {
                 ImVec2 imagePos = ImGui::GetCursorScreenPos();
                 ImVec2 uv0(0, 0);
                 ImVec2 uv1((float)currentWidth / SHM_MAX_WIDTH, (float)currentHeight / SHM_MAX_HEIGHT);
-                ImGui::Image((ImTextureID)(intptr_t)texture, ImVec2(w, h), uv0, uv1);
+                ImGui::Image((ImTextureID)(intptr_t)previewTextureHandle, ImVec2(w, h), uv0, uv1);
 
                 /* Game View 내 마우스 입력 처리 */
                 if (ImGui::IsItemHovered()) {
@@ -953,14 +962,15 @@ int run_editor() {
         ImGui::End();
 
         ImGui::Render();
-        int dw, dh;
-        SDL_GL_GetDrawableSize(window, &dw, &dh);
-        glViewport(0, 0, dw, dh);
-        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
-        SDL_GL_SwapWindow(window);
+        /* bgfx 클리어 및 렌더링 */
+        engine_bgfx_set_view_clear(255, 0x303030ff, 1.0f);
+        engine_bgfx_set_view_rect(255, 0, 0, windowWidth, windowHeight);
+        engine_bgfx_touch(255);
+
+        ImGui_Implbgfx_RenderDrawLists(ImGui::GetDrawData());
+
+        engine_bgfx_frame();
     }
 
     /* 종료 처리 */
@@ -975,12 +985,12 @@ int run_editor() {
         inProcessRunner.stop();
     }
 
-    glDeleteTextures(1, &texture);
-    ImGui_ImplOpenGL3_Shutdown();
+    engine_bgfx_destroy_texture(previewTextureHandle);
+    ImGui_Implbgfx_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
 
-    SDL_GL_DeleteContext(glContext);
+    engine_bgfx_shutdown();
     SDL_DestroyWindow(window);
     SDL_Quit();
 
