@@ -9,6 +9,7 @@
 #endif
 
 #include "../shared/shared_memory.h"
+#include "../shared/ipc_protocol.h"
 #include "../engine/engine.h"
 #include "../usercode/usercode.h"
 
@@ -41,8 +42,8 @@ int run_worker() {
         return -1;
     }
 
-    int width = shm.data->width > 0 ? shm.data->width : 640;
-    int height = shm.data->height > 0 ? shm.data->height : 480;
+    int width = shm.data->header.frame_width > 0 ? shm.data->header.frame_width : 640;
+    int height = shm.data->header.frame_height > 0 ? shm.data->header.frame_height : 480;
 
     EngineContext* ctx = engine_create(width, height);
     if (!ctx) {
@@ -53,27 +54,26 @@ int run_worker() {
 
     usercode_init(ctx);
 
-    if (shm_lock(&shm, 1000)) {
-        shm.data->status = RENDERER_RUNNING;
-        shm_unlock(&shm);
-    }
-
     printf("[Worker] Running (%dx%d)\n", width, height);
 
     float last_time = engine_get_time(ctx);
     bool running = true;
 
     while (running) {
+        /* 제어 플래그 및 입력 읽기 */
         if (shm_lock(&shm, 1)) {
-            if (shm.data->should_exit) {
+            if (shm.data->header.should_exit) {
                 running = false;
-                shm.data->status = RENDERER_SHUTDOWN;
             }
-            /* 마우스 입력 읽기 */
-            engine_set_mouse_position(ctx, shm.data->mouse_x, shm.data->mouse_y);
-            engine_set_mouse_button(ctx, ENGINE_MOUSE_LEFT, shm.data->mouse_buttons[0]);
-            engine_set_mouse_button(ctx, ENGINE_MOUSE_RIGHT, shm.data->mouse_buttons[1]);
-            engine_set_mouse_button(ctx, ENGINE_MOUSE_MIDDLE, shm.data->mouse_buttons[2]);
+
+            /* IPC 입력 읽기 */
+            IpcInputState input;
+            if (ipc_read_input(&shm, &input)) {
+                engine_set_mouse_position(ctx, input.mouse_x, input.mouse_y);
+                engine_set_mouse_button(ctx, ENGINE_MOUSE_LEFT, input.mouse_buttons[0]);
+                engine_set_mouse_button(ctx, ENGINE_MOUSE_RIGHT, input.mouse_buttons[1]);
+                engine_set_mouse_button(ctx, ENGINE_MOUSE_MIDDLE, input.mouse_buttons[2]);
+            }
             shm_unlock(&shm);
             if (!running) break;
         }
@@ -91,11 +91,13 @@ int run_worker() {
 
         engine_end_frame(ctx);
 
+        /* IPC 출력 쓰기 */
         if (shm_lock(&shm, 16)) {
-            shm.data->width = engine_get_width(ctx);
-            shm.data->height = engine_get_height(ctx);
-            shm.data->frame_number = engine_get_frame_number(ctx);
-            memcpy(shm.data->pixels, engine_get_pixels(ctx), width * height * 4);
+            ipc_write_output(&shm,
+                engine_get_width(ctx),
+                engine_get_height(ctx),
+                engine_get_frame_number(ctx),
+                engine_get_pixels(ctx));
             shm_unlock(&shm);
         }
 
@@ -337,15 +339,16 @@ int run_editor() {
                 /* Child Process 모드 */
                 if (shm_wait_frame_ready(&shm, 0)) {
                     if (shm_lock(&shm, 16)) {
-                        if (shm.data->status == RENDERER_RUNNING) {
-                            currentWidth = shm.data->width;
-                            currentHeight = shm.data->height;
-                            frameNumber = shm.data->frame_number;
+                        IpcOutputState output;
+                        if (ipc_read_output(&shm, &output) && output.pixels) {
+                            currentWidth = output.width;
+                            currentHeight = output.height;
+                            frameNumber = output.frame_number;
 
                             glBindTexture(GL_TEXTURE_2D, texture);
                             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
                                             currentWidth, currentHeight,
-                                            GL_RGBA, GL_UNSIGNED_BYTE, shm.data->pixels);
+                                            GL_RGBA, GL_UNSIGNED_BYTE, output.pixels);
 
                             workerConnected = true;
                         }
@@ -396,8 +399,7 @@ int run_editor() {
                     crashed = false;
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
-                            shm.data->should_exit = false;
-                            shm.data->status = RENDERER_INITIALIZING;
+                            shm.data->header.should_exit = false;
                             shm_unlock(&shm);
                         }
                         childProcess.start();
@@ -409,7 +411,7 @@ int run_editor() {
                 if (ImGui::MenuItem("Stop", nullptr, false, isPlaying)) {
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
-                            shm.data->should_exit = true;
+                            shm.data->header.should_exit = true;
                             shm_unlock(&shm);
                         }
                         Sleep(500);
@@ -464,8 +466,7 @@ int run_editor() {
                     crashed = false;
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
-                            shm.data->should_exit = false;
-                            shm.data->status = RENDERER_INITIALIZING;
+                            shm.data->header.should_exit = false;
                             shm_unlock(&shm);
                         }
                         childProcess.start();
@@ -478,7 +479,7 @@ int run_editor() {
                 if (ImGui::Button("Stop", ImVec2(-1, 30))) {
                     if (useChildProcess) {
                         if (shm_lock(&shm, 100)) {
-                            shm.data->should_exit = true;
+                            shm.data->header.should_exit = true;
                             shm_unlock(&shm);
                         }
                         Sleep(500);
@@ -512,8 +513,7 @@ int run_editor() {
                 if (autoRestart && crashed && !isPlaying) {
                     crashed = false;
                     if (shm_lock(&shm, 100)) {
-                        shm.data->should_exit = false;
-                        shm.data->status = RENDERER_INITIALIZING;
+                        shm.data->header.should_exit = false;
                         shm_unlock(&shm);
                     }
                     childProcess.start();
@@ -553,13 +553,15 @@ int run_editor() {
                     bool middleBtn = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
 
                     if (useChildProcess) {
-                        /* Child Process 모드: 공유 메모리로 전달 */
+                        /* Child Process 모드: IPC로 전달 */
                         if (shm_lock(&shm, 1)) {
-                            shm.data->mouse_x = mx;
-                            shm.data->mouse_y = my;
-                            shm.data->mouse_buttons[0] = leftBtn;
-                            shm.data->mouse_buttons[1] = rightBtn;
-                            shm.data->mouse_buttons[2] = middleBtn;
+                            IpcInputState input = {};
+                            input.mouse_x = mx;
+                            input.mouse_y = my;
+                            input.mouse_buttons[0] = leftBtn;
+                            input.mouse_buttons[1] = rightBtn;
+                            input.mouse_buttons[2] = middleBtn;
+                            ipc_write_input(&shm, &input);
                             shm_unlock(&shm);
                         }
                     } else {
@@ -594,7 +596,7 @@ int run_editor() {
     /* 종료 처리 */
     if (useChildProcess) {
         if (shm_lock(&shm, 100)) {
-            shm.data->should_exit = true;
+            shm.data->header.should_exit = true;
             shm_unlock(&shm);
         }
         Sleep(200);

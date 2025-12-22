@@ -93,11 +93,13 @@ target_link_libraries(EngineLib PRIVATE SDL2::SDL2-static)
 target_compile_definitions(EngineLib PRIVATE ENGINE_EXPORTS)
 
 # ============================================================
-# Shared Library (공유 메모리)
+# Shared Library (공유 메모리 + IPC 프로토콜)
 # ============================================================
 add_library(SharedLib STATIC
     src/shared/shared_memory.c
     src/shared/shared_memory.h
+    src/shared/ipc_protocol.c
+    src/shared/ipc_protocol.h
 )
 target_include_directories(SharedLib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src/shared

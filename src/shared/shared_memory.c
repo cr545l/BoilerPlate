@@ -20,7 +20,7 @@ bool shm_create_host(SharedMemory* shm) {
         NULL,
         PAGE_READWRITE,
         0,
-        sizeof(SharedFrameData),
+        sizeof(SharedMemoryData),
         SHM_NAME
     );
 
@@ -29,11 +29,11 @@ bool shm_create_host(SharedMemory* shm) {
         return false;
     }
 
-    shm->data = (SharedFrameData*)MapViewOfFile(
+    shm->data = (SharedMemoryData*)MapViewOfFile(
         shm->map_file,
         FILE_MAP_ALL_ACCESS,
         0, 0,
-        sizeof(SharedFrameData)
+        sizeof(SharedMemoryData)
     );
 
     if (!shm->data) {
@@ -44,10 +44,9 @@ bool shm_create_host(SharedMemory* shm) {
     }
 
     /* 초기화 */
-    memset(shm->data, 0, sizeof(SharedFrameData));
-    shm->data->status = RENDERER_INITIALIZING;
-    shm->data->width = 640;
-    shm->data->height = 480;
+    memset(shm->data, 0, sizeof(SharedMemoryData));
+    shm->data->header.frame_width = 640;
+    shm->data->header.frame_height = 480;
 
     /* 동기화 객체 생성 */
     shm->mutex = CreateMutexA(NULL, FALSE, SHM_MUTEX_NAME);
@@ -60,7 +59,7 @@ bool shm_create_host(SharedMemory* shm) {
         return false;
     }
 
-    printf("[Host] Shared memory created\n");
+    printf("[Host] Shared memory created (%zu bytes)\n", sizeof(SharedMemoryData));
     return true;
 #else
     fprintf(stderr, "Platform not supported\n");
@@ -77,19 +76,19 @@ bool shm_connect_client(SharedMemory* shm) {
     shm->map_file = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, SHM_NAME);
 
     if (!shm->map_file) {
-        fprintf(stderr, "[Renderer] OpenFileMapping failed: %lu\n", GetLastError());
+        fprintf(stderr, "[Client] OpenFileMapping failed: %lu\n", GetLastError());
         return false;
     }
 
-    shm->data = (SharedFrameData*)MapViewOfFile(
+    shm->data = (SharedMemoryData*)MapViewOfFile(
         shm->map_file,
         FILE_MAP_ALL_ACCESS,
         0, 0,
-        sizeof(SharedFrameData)
+        sizeof(SharedMemoryData)
     );
 
     if (!shm->data) {
-        fprintf(stderr, "[Renderer] MapViewOfFile failed: %lu\n", GetLastError());
+        fprintf(stderr, "[Client] MapViewOfFile failed: %lu\n", GetLastError());
         CloseHandle(shm->map_file);
         shm->map_file = NULL;
         return false;
@@ -101,12 +100,12 @@ bool shm_connect_client(SharedMemory* shm) {
     shm->event_consumed = OpenEventA(EVENT_ALL_ACCESS, FALSE, SHM_EVENT_CONSUMED);
 
     if (!shm->mutex || !shm->event_ready || !shm->event_consumed) {
-        fprintf(stderr, "[Renderer] Sync objects open failed: %lu\n", GetLastError());
+        fprintf(stderr, "[Client] Sync objects open failed: %lu\n", GetLastError());
         shm_disconnect(shm);
         return false;
     }
 
-    printf("[Renderer] Connected to shared memory\n");
+    printf("[Client] Connected to shared memory\n");
     return true;
 #else
     fprintf(stderr, "Platform not supported\n");
@@ -188,4 +187,36 @@ bool shm_wait_frame_consumed(SharedMemory* shm, uint32_t timeout_ms) {
 #else
     return false;
 #endif
+}
+
+/* ============================================================
+ * IPC 버퍼 접근 API
+ * ============================================================ */
+
+uint8_t* shm_get_input_buffer(SharedMemory* shm) {
+    return shm && shm->data ? shm->data->input_buffer : NULL;
+}
+
+uint32_t shm_get_input_size(SharedMemory* shm) {
+    return shm && shm->data ? shm->data->header.input_size : 0;
+}
+
+void shm_set_input_size(SharedMemory* shm, uint32_t size) {
+    if (shm && shm->data) {
+        shm->data->header.input_size = size;
+    }
+}
+
+uint8_t* shm_get_output_buffer(SharedMemory* shm) {
+    return shm && shm->data ? shm->data->output_buffer : NULL;
+}
+
+uint32_t shm_get_output_size(SharedMemory* shm) {
+    return shm && shm->data ? shm->data->header.output_size : 0;
+}
+
+void shm_set_output_size(SharedMemory* shm, uint32_t size) {
+    if (shm && shm->data) {
+        shm->data->header.output_size = size;
+    }
 }

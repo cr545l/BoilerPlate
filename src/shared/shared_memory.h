@@ -8,44 +8,53 @@
 extern "C" {
 #endif
 
-/* 공유 메모리 설정 */
+/* ============================================================
+ * 공유 메모리 설정
+ * ============================================================ */
+#define SHM_INPUT_BUFFER_SIZE  (64 * 1024)        /* 64KB: Host -> Client */
+#define SHM_OUTPUT_BUFFER_SIZE (8 * 1024 * 1024)  /* 8MB: Client -> Host */
+
+/* 최대 프레임 크기 (텍스처 할당용) */
 #define SHM_MAX_WIDTH  1920
 #define SHM_MAX_HEIGHT 1080
-#define SHM_PIXEL_BUFFER_SIZE (SHM_MAX_WIDTH * SHM_MAX_HEIGHT * 4)
 
-#define SHM_NAME           "Engine_SharedFrameBuffer"
-#define SHM_MUTEX_NAME     "Engine_FrameMutex"
+#define SHM_NAME           "Engine_SharedMemory"
+#define SHM_MUTEX_NAME     "Engine_Mutex"
 #define SHM_EVENT_READY    "Engine_FrameReady"
 #define SHM_EVENT_CONSUMED "Engine_FrameConsumed"
 
-/* 렌더러 상태 */
-typedef enum {
-    RENDERER_INITIALIZING = 0,
-    RENDERER_RUNNING = 1,
-    RENDERER_PAUSED = 2,
-    RENDERER_ERROR = 3,
-    RENDERER_SHUTDOWN = 4
-} RendererStatus;
+/* ============================================================
+ * 공유 메모리 레이아웃
+ *
+ * ┌──────────────────────────────────────┐
+ * │ SharedMemoryHeader                   │
+ * ├──────────────────────────────────────┤
+ * │ input_buffer[64KB]  (Host→Client)    │  ← 입력 데이터
+ * ├──────────────────────────────────────┤
+ * │ output_buffer[8MB]  (Client→Host)    │  ← 프레임 데이터
+ * └──────────────────────────────────────┘
+ * ============================================================ */
 
-/* 공유 메모리 데이터 구조체 */
 typedef struct {
-    uint32_t width;
-    uint32_t height;
-    uint32_t frame_number;
-    RendererStatus status;
-
-    char error_message[256];
-
+    /* 제어 플래그 */
     bool should_exit;
     bool should_pause;
 
-    /* 입력 상태 (Host -> Client) */
-    int32_t mouse_x;
-    int32_t mouse_y;
-    bool mouse_buttons[3];
+    /* 버퍼 사용량 */
+    uint32_t input_size;
+    uint32_t output_size;
 
-    uint8_t pixels[SHM_PIXEL_BUFFER_SIZE];
-} SharedFrameData;
+    /* 프레임 정보 */
+    uint32_t frame_number;
+    uint32_t frame_width;
+    uint32_t frame_height;
+} SharedMemoryHeader;
+
+typedef struct {
+    SharedMemoryHeader header;
+    uint8_t input_buffer[SHM_INPUT_BUFFER_SIZE];
+    uint8_t output_buffer[SHM_OUTPUT_BUFFER_SIZE];
+} SharedMemoryData;
 
 /* 공유 메모리 핸들 */
 typedef struct {
@@ -53,11 +62,13 @@ typedef struct {
     void* mutex;
     void* event_ready;
     void* event_consumed;
-    SharedFrameData* data;
+    SharedMemoryData* data;
     bool is_host;
 } SharedMemory;
 
-/* API 함수들 */
+/* ============================================================
+ * 기본 API
+ * ============================================================ */
 bool shm_create_host(SharedMemory* shm);
 bool shm_connect_client(SharedMemory* shm);
 void shm_disconnect(SharedMemory* shm);
@@ -69,6 +80,20 @@ void shm_signal_frame_ready(SharedMemory* shm);
 bool shm_wait_frame_ready(SharedMemory* shm, uint32_t timeout_ms);
 void shm_signal_frame_consumed(SharedMemory* shm);
 bool shm_wait_frame_consumed(SharedMemory* shm, uint32_t timeout_ms);
+
+/* ============================================================
+ * IPC 버퍼 접근 API
+ * ============================================================ */
+
+/* Host -> Client 입력 버퍼 */
+uint8_t* shm_get_input_buffer(SharedMemory* shm);
+uint32_t shm_get_input_size(SharedMemory* shm);
+void shm_set_input_size(SharedMemory* shm, uint32_t size);
+
+/* Client -> Host 출력 버퍼 */
+uint8_t* shm_get_output_buffer(SharedMemory* shm);
+uint32_t shm_get_output_size(SharedMemory* shm);
+void shm_set_output_size(SharedMemory* shm, uint32_t size);
 
 #ifdef __cplusplus
 }
