@@ -20,8 +20,6 @@
  * ============================================================ */
 #include "shaders/vs_screen.h"
 #include "shaders/fs_screen.h"
-#include "shaders/vs_3d.h"
-#include "shaders/fs_3d.h"
 
 /* ============================================================
  * 풀스크린 쿼드 버텍스 데이터
@@ -70,71 +68,14 @@ struct EngineContext {
     /* 2D 렌더링 상태 */
     uint8_t currentR, currentG, currentB, currentA;
 
-    /* 3D 렌더링 상태 */
-    float viewMtx[16];
-    float projMtx[16];
-    float modelMtx[16];
-
     /* 뷰 ID */
     static const uint8_t VIEW_2D = 0;
-    static const uint8_t VIEW_3D = 1;
 };
 
 static bool g_sdl_initialized = false;
 static bool g_bgfx_initialized = false;
 static bool g_bgfx_external = false;  /* 외부에서 초기화됨 (Editor 등) */
 static int g_bgfx_ref_count = 0;
-
-/* bgfx 초기화를 위한 공유 리소스 */
-static bgfx::ProgramHandle g_program3d = BGFX_INVALID_HANDLE;
-static bgfx::UniformHandle g_u_color = BGFX_INVALID_HANDLE;
-static bgfx::UniformHandle g_u_params = BGFX_INVALID_HANDLE;
-static bgfx::UniformHandle g_s_texColor = BGFX_INVALID_HANDLE;
-static bgfx::VertexLayout g_layout3d;
-static bool g_shared_resources_created = false;
-
-static void create_shared_resources() {
-    if (g_shared_resources_created) return;
-
-    /* 3D 셰이더 프로그램 */
-    bgfx::ShaderHandle vsh = bgfx::createShader(
-        bgfx::makeRef(vs_3d, sizeof(vs_3d))
-    );
-    bgfx::ShaderHandle fsh = bgfx::createShader(
-        bgfx::makeRef(fs_3d, sizeof(fs_3d))
-    );
-    g_program3d = bgfx::createProgram(vsh, fsh, true);
-
-    /* 유니폼 */
-    g_u_color = bgfx::createUniform("u_color", bgfx::UniformType::Vec4);
-    g_u_params = bgfx::createUniform("u_params", bgfx::UniformType::Vec4);
-    g_s_texColor = bgfx::createUniform("s_texColor", bgfx::UniformType::Sampler);
-
-    /* 3D 버텍스 레이아웃 (Position + Normal + TexCoord + Color) */
-    g_layout3d.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
-        .end();
-
-    g_shared_resources_created = true;
-}
-
-static void destroy_shared_resources() {
-    if (!g_shared_resources_created) return;
-
-    if (bgfx::isValid(g_program3d)) bgfx::destroy(g_program3d);
-    if (bgfx::isValid(g_u_color)) bgfx::destroy(g_u_color);
-    if (bgfx::isValid(g_u_params)) bgfx::destroy(g_u_params);
-    if (bgfx::isValid(g_s_texColor)) bgfx::destroy(g_s_texColor);
-
-    g_program3d = BGFX_INVALID_HANDLE;
-    g_u_color = BGFX_INVALID_HANDLE;
-    g_u_params = BGFX_INVALID_HANDLE;
-    g_s_texColor = BGFX_INVALID_HANDLE;
-    g_shared_resources_created = false;
-}
 
 /* ============================================================
  * bgfx 래퍼 API 구현 (Editor에서 사용)
@@ -160,7 +101,6 @@ bool engine_bgfx_init(void* nativeWindowHandle, int width, int height) {
     g_bgfx_external = true;  /* Editor가 초기화함 */
     g_bgfx_ref_count++;
 
-    create_shared_resources();
     return true;
 }
 
@@ -169,7 +109,6 @@ void engine_bgfx_shutdown(void) {
 
     g_bgfx_ref_count--;
     if (g_bgfx_ref_count <= 0) {
-        destroy_shared_resources();
         bgfx::shutdown();
         g_bgfx_initialized = false;
         g_bgfx_external = false;
@@ -264,11 +203,6 @@ EngineContext* engine_create(int width, int height) {
     ctx->currentR = ctx->currentG = ctx->currentB = 0;
     ctx->currentA = 255;
 
-    /* 3D 행렬 초기화 */
-    bx::mtxIdentity(ctx->viewMtx);
-    bx::mtxIdentity(ctx->projMtx);
-    bx::mtxIdentity(ctx->modelMtx);
-
     /* bgfx 초기화 - 외부에서 engine_notify_bgfx_initialized()로 알려줌 */
     if (!g_bgfx_initialized) {
         /* bgfx는 윈도우 핸들이 필요함 - 숨겨진 윈도우 생성 */
@@ -322,9 +256,6 @@ EngineContext* engine_create(int width, int height) {
     }
     g_bgfx_ref_count++;
 
-    /* 공유 리소스 생성 */
-    create_shared_resources();
-
     /* 오프스크린 프레임버퍼 생성 */
     ctx->color_texture = bgfx::createTexture2D(
         width, height, false, 1, bgfx::TextureFormat::RGBA8,
@@ -347,7 +278,6 @@ EngineContext* engine_create(int width, int height) {
         bgfx::destroy(ctx->blit_texture);
         g_bgfx_ref_count--;
         if (g_bgfx_ref_count <= 0 && g_bgfx_initialized) {
-            destroy_shared_resources();
             bgfx::shutdown();
             g_bgfx_initialized = false;
         }
@@ -380,7 +310,6 @@ void engine_destroy(EngineContext* ctx) {
 
     /* 마지막 참조일 때 bgfx 종료 (외부 초기화된 경우 제외) */
     if (g_bgfx_ref_count <= 0 && g_bgfx_initialized && !g_bgfx_external) {
-        destroy_shared_resources();
         bgfx::shutdown();
         g_bgfx_initialized = false;
     }
@@ -525,135 +454,20 @@ void engine_clear(EngineContext* ctx) {
     bgfx::touch(EngineContext::VIEW_2D);
 }
 
-/* 2D 버텍스 구조체 */
-struct Vertex2D {
-    float x, y, z;
-    float nx, ny, nz;
-    float u, v;
-    uint32_t color;
-};
-
-static void submit_2d_triangles(EngineContext* ctx, const Vertex2D* vertices, int numVerts,
-                                 const uint16_t* indices, int numIndices) {
-    if (!bgfx::isValid(g_program3d)) return;
-
-    bgfx::TransientVertexBuffer tvb;
-    bgfx::TransientIndexBuffer tib;
-
-    if (bgfx::getAvailTransientVertexBuffer(numVerts, g_layout3d) < (uint32_t)numVerts ||
-        bgfx::getAvailTransientIndexBuffer(numIndices) < (uint32_t)numIndices) {
-        return;
-    }
-
-    bgfx::allocTransientVertexBuffer(&tvb, numVerts, g_layout3d);
-    bgfx::allocTransientIndexBuffer(&tib, numIndices);
-
-    bx::memCopy(tvb.data, vertices, numVerts * sizeof(Vertex2D));
-    bx::memCopy(tib.data, indices, numIndices * sizeof(uint16_t));
-
-    bgfx::setVertexBuffer(0, &tvb);
-    bgfx::setIndexBuffer(&tib);
-
-    /* 색상 유니폼 (흰색 - 버텍스 컬러 사용) */
-    float colorF[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    bgfx::setUniform(g_u_color, colorF);
-
-    /* params: x=useTexture(0), y=useLighting(0) */
-    float params[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    bgfx::setUniform(g_u_params, params);
-
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   BGFX_STATE_BLEND_ALPHA);
-    bgfx::submit(EngineContext::VIEW_2D, g_program3d);
-}
-
 void engine_draw_point(EngineContext* ctx, int x, int y) {
-    if (!ctx || !ctx->initialized) return;
-
-    /* 점을 작은 사각형으로 그리기 */
-    uint32_t color = ((uint32_t)ctx->currentA << 24) |
-                     ((uint32_t)ctx->currentB << 16) |
-                     ((uint32_t)ctx->currentG << 8) |
-                     ((uint32_t)ctx->currentR);
-
-    float fx = (float)x;
-    float fy = (float)y;
-
-    Vertex2D vertices[] = {
-        { fx,     fy,     0, 0, 0, 1, 0, 0, color },
-        { fx + 1, fy,     0, 0, 0, 1, 0, 0, color },
-        { fx + 1, fy + 1, 0, 0, 0, 1, 0, 0, color },
-        { fx,     fy + 1, 0, 0, 0, 1, 0, 0, color },
-    };
-    uint16_t indices[] = { 0, 1, 2, 0, 2, 3 };
-
-    submit_2d_triangles(ctx, vertices, 4, indices, 6);
+    (void)ctx; (void)x; (void)y;
 }
 
 void engine_draw_line(EngineContext* ctx, int x1, int y1, int x2, int y2) {
-    if (!ctx || !ctx->initialized) return;
-
-    uint32_t color = ((uint32_t)ctx->currentA << 24) |
-                     ((uint32_t)ctx->currentB << 16) |
-                     ((uint32_t)ctx->currentG << 8) |
-                     ((uint32_t)ctx->currentR);
-
-    float fx1 = (float)x1, fy1 = (float)y1;
-    float fx2 = (float)x2, fy2 = (float)y2;
-
-    /* 선을 두꺼운 쿼드로 그리기 */
-    float dx = fx2 - fx1;
-    float dy = fy2 - fy1;
-    float len = bx::sqrt(dx * dx + dy * dy);
-    if (len < 0.001f) len = 0.001f;
-
-    /* 수직 방향 (두께 0.5) */
-    float nx = -dy / len * 0.5f;
-    float ny = dx / len * 0.5f;
-
-    Vertex2D vertices[] = {
-        { fx1 + nx, fy1 + ny, 0, 0, 0, 1, 0, 0, color },
-        { fx1 - nx, fy1 - ny, 0, 0, 0, 1, 0, 0, color },
-        { fx2 - nx, fy2 - ny, 0, 0, 0, 1, 0, 0, color },
-        { fx2 + nx, fy2 + ny, 0, 0, 0, 1, 0, 0, color },
-    };
-    uint16_t indices[] = { 0, 1, 2, 0, 2, 3 };
-
-    submit_2d_triangles(ctx, vertices, 4, indices, 6);
+    (void)ctx; (void)x1; (void)y1; (void)x2; (void)y2;
 }
 
 void engine_draw_rect(EngineContext* ctx, int x, int y, int w, int h) {
-    if (!ctx || !ctx->initialized) return;
-
-    /* 테두리 사각형: 4개의 선 */
-    engine_draw_line(ctx, x, y, x + w, y);           /* 상단 */
-    engine_draw_line(ctx, x + w, y, x + w, y + h);   /* 우측 */
-    engine_draw_line(ctx, x + w, y + h, x, y + h);   /* 하단 */
-    engine_draw_line(ctx, x, y + h, x, y);           /* 좌측 */
+    (void)ctx; (void)x; (void)y; (void)w; (void)h;
 }
 
 void engine_fill_rect(EngineContext* ctx, int x, int y, int w, int h) {
-    if (!ctx || !ctx->initialized) return;
-
-    uint32_t color = ((uint32_t)ctx->currentA << 24) |
-                     ((uint32_t)ctx->currentB << 16) |
-                     ((uint32_t)ctx->currentG << 8) |
-                     ((uint32_t)ctx->currentR);
-
-    float fx = (float)x;
-    float fy = (float)y;
-    float fw = (float)w;
-    float fh = (float)h;
-
-    Vertex2D vertices[] = {
-        { fx,      fy,      0, 0, 0, 1, 0, 0, color },
-        { fx + fw, fy,      0, 0, 0, 1, 0, 0, color },
-        { fx + fw, fy + fh, 0, 0, 0, 1, 0, 0, color },
-        { fx,      fy + fh, 0, 0, 0, 1, 0, 0, color },
-    };
-    uint16_t indices[] = { 0, 1, 2, 0, 2, 3 };
-
-    submit_2d_triangles(ctx, vertices, 4, indices, 6);
+    (void)ctx; (void)x; (void)y; (void)w; (void)h;
 }
 
 float engine_get_time(EngineContext* ctx) {
@@ -707,17 +521,6 @@ struct EngineWindow {
     bgfx::VertexLayout layout;
     int texture_width;
     int texture_height;
-
-    /* 3D 렌더링용 bgfx 리소스 */
-    bgfx::ProgramHandle program3d;
-    bgfx::UniformHandle u_color;
-    bgfx::UniformHandle u_params;
-    bgfx::UniformHandle s_texColor3d;
-    bgfx::VertexLayout layout3d;
-    float viewMtx[16];
-    float projMtx[16];
-    float modelMtx[16];
-    bool in3dMode;
 };
 
 EngineWindow* engine_window_create(int width, int height, const char* title) {
@@ -770,9 +573,6 @@ EngineWindow* engine_window_create(int width, int height, const char* title) {
                 g_bgfx_initialized = true;
                 win->bgfx_initialized = true;
                 g_bgfx_ref_count++;
-
-                /* 공유 리소스 생성 */
-                create_shared_resources();
             }
         }
     } else {
@@ -810,37 +610,6 @@ EngineWindow* engine_window_create(int width, int height, const char* title) {
 
         /* 텍스처는 나중에 생성 */
         win->texture = BGFX_INVALID_HANDLE;
-
-        /* ============================================================
-         * 3D 렌더링 리소스 초기화
-         * ============================================================ */
-        /* 3D 버텍스 레이아웃 */
-        win->layout3d.begin()
-            .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
-            .end();
-
-        /* 3D 셰이더 프로그램 */
-        bgfx::ShaderHandle vsh3d = bgfx::createShader(
-            bgfx::makeRef(vs_3d, sizeof(vs_3d))
-        );
-        bgfx::ShaderHandle fsh3d = bgfx::createShader(
-            bgfx::makeRef(fs_3d, sizeof(fs_3d))
-        );
-        win->program3d = bgfx::createProgram(vsh3d, fsh3d, true);
-
-        /* 3D 유니폼 */
-        win->u_color = bgfx::createUniform("u_color", bgfx::UniformType::Vec4);
-        win->u_params = bgfx::createUniform("u_params", bgfx::UniformType::Vec4);
-        win->s_texColor3d = bgfx::createUniform("s_texColor", bgfx::UniformType::Sampler);
-
-        /* 행렬 초기화 */
-        bx::mtxIdentity(win->viewMtx);
-        bx::mtxIdentity(win->projMtx);
-        bx::mtxIdentity(win->modelMtx);
-        win->in3dMode = false;
     }
 
     return win;
@@ -864,24 +633,16 @@ void engine_window_destroy(EngineWindow* win) {
     if (!win) return;
 
     if (win->bgfx_initialized && g_bgfx_initialized) {
-        /* 2D 리소스 정리 */
         if (bgfx::isValid(win->texture)) bgfx::destroy(win->texture);
         if (bgfx::isValid(win->vbh)) bgfx::destroy(win->vbh);
         if (bgfx::isValid(win->ibh)) bgfx::destroy(win->ibh);
         if (bgfx::isValid(win->program)) bgfx::destroy(win->program);
         if (bgfx::isValid(win->s_texColor)) bgfx::destroy(win->s_texColor);
 
-        /* 3D 리소스 정리 */
-        if (bgfx::isValid(win->program3d)) bgfx::destroy(win->program3d);
-        if (bgfx::isValid(win->u_color)) bgfx::destroy(win->u_color);
-        if (bgfx::isValid(win->u_params)) bgfx::destroy(win->u_params);
-        if (bgfx::isValid(win->s_texColor3d)) bgfx::destroy(win->s_texColor3d);
-
         g_bgfx_ref_count--;
 
         /* 마지막 참조일 때 bgfx 종료 (외부 초기화된 경우 제외) */
         if (g_bgfx_ref_count <= 0 && g_bgfx_initialized && !g_bgfx_external) {
-            destroy_shared_resources();
             bgfx::shutdown();
             g_bgfx_initialized = false;
         }
@@ -994,283 +755,4 @@ void engine_bind_window(EngineContext* ctx, EngineWindow* win) {
 
 EngineWindow* engine_get_window(EngineContext* ctx) {
     return ctx ? ctx->bound_window : nullptr;
-}
-
-/* ============================================================
- * 3D 렌더링 API 구현
- * ============================================================ */
-
-/* 3D 버텍스 구조체 */
-struct Vertex3D {
-    float x, y, z;       /* Position */
-    float nx, ny, nz;    /* Normal */
-    float u, v;          /* TexCoord */
-    uint32_t color;      /* Color (ABGR) */
-};
-
-/* 메시 저장소 */
-struct MeshData {
-    bgfx::VertexBufferHandle vbh;
-    bgfx::IndexBufferHandle ibh;
-    bool valid;
-};
-static MeshData g_meshes[256];
-static int g_meshCount = 0;
-
-void engine3d_set_view(EngineContext* ctx,
-    float eyeX, float eyeY, float eyeZ,
-    float atX, float atY, float atZ,
-    float upX, float upY, float upZ)
-{
-    if (!ctx || !ctx->initialized) return;
-    bx::Vec3 eye = { eyeX, eyeY, eyeZ };
-    bx::Vec3 at = { atX, atY, atZ };
-    bx::Vec3 up = { upX, upY, upZ };
-    bx::mtxLookAt(ctx->viewMtx, eye, at, up);
-}
-
-void engine3d_set_projection(EngineContext* ctx,
-    float fovY, float aspect, float nearZ, float farZ)
-{
-    if (!ctx || !ctx->initialized) return;
-    bx::mtxProj(ctx->projMtx, fovY, aspect, nearZ, farZ, bgfx::getCaps()->homogeneousDepth);
-}
-
-void engine3d_set_ortho(EngineContext* ctx,
-    float left, float right, float bottom, float top, float nearZ, float farZ)
-{
-    if (!ctx || !ctx->initialized) return;
-    bx::mtxOrtho(ctx->projMtx, left, right, bottom, top, nearZ, farZ, 0.0f, bgfx::getCaps()->homogeneousDepth);
-}
-
-void engine3d_set_transform(EngineContext* ctx,
-    float posX, float posY, float posZ,
-    float rotX, float rotY, float rotZ,
-    float scaleX, float scaleY, float scaleZ)
-{
-    if (!ctx || !ctx->initialized) return;
-
-    float mtxS[16], mtxR[16], mtxT[16], mtxTmp[16];
-    bx::mtxScale(mtxS, scaleX, scaleY, scaleZ);
-    bx::mtxRotateXYZ(mtxR, rotX, rotY, rotZ);
-    bx::mtxTranslate(mtxT, posX, posY, posZ);
-
-    bx::mtxMul(mtxTmp, mtxS, mtxR);
-    bx::mtxMul(ctx->modelMtx, mtxTmp, mtxT);
-}
-
-void engine3d_set_transform_matrix(EngineContext* ctx, const float* mtx) {
-    if (!ctx || !ctx->initialized || !mtx) return;
-    bx::memCopy(ctx->modelMtx, mtx, sizeof(float) * 16);
-}
-
-EngineMesh engine3d_create_mesh(
-    const float* vertices, uint32_t vertexCount, uint32_t vertexStride,
-    const uint16_t* indices, uint32_t indexCount)
-{
-    EngineMesh result = ENGINE_INVALID_HANDLE;
-    if (!vertices || !indices || g_meshCount >= 256) return result;
-
-    /* 버텍스 레이아웃이 초기화된 윈도우 필요 */
-    if (!g_bgfx_initialized) return result;
-
-    /* 메모리 복사 */
-    const bgfx::Memory* vbMem = bgfx::alloc(vertexCount * vertexStride);
-    bx::memCopy(vbMem->data, vertices, vertexCount * vertexStride);
-
-    const bgfx::Memory* ibMem = bgfx::alloc(indexCount * sizeof(uint16_t));
-    bx::memCopy(ibMem->data, indices, indexCount * sizeof(uint16_t));
-
-    /* 버텍스 레이아웃 (Position + Normal + TexCoord + Color) */
-    bgfx::VertexLayout layout;
-    layout.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
-        .end();
-
-    bgfx::VertexBufferHandle vbh = bgfx::createVertexBuffer(vbMem, layout);
-    bgfx::IndexBufferHandle ibh = bgfx::createIndexBuffer(ibMem);
-
-    if (bgfx::isValid(vbh) && bgfx::isValid(ibh)) {
-        int idx = g_meshCount++;
-        g_meshes[idx].vbh = vbh;
-        g_meshes[idx].ibh = ibh;
-        g_meshes[idx].valid = true;
-        result.idx = (uint16_t)idx;
-    }
-
-    return result;
-}
-
-void engine3d_destroy_mesh(EngineMesh mesh) {
-    if (mesh.idx >= 256 || !g_meshes[mesh.idx].valid) return;
-
-    bgfx::destroy(g_meshes[mesh.idx].vbh);
-    bgfx::destroy(g_meshes[mesh.idx].ibh);
-    g_meshes[mesh.idx].valid = false;
-}
-
-EngineMesh engine3d_create_cube(float size) {
-    float s = size * 0.5f;
-    uint32_t white = 0xFFFFFFFF;
-
-    Vertex3D vertices[] = {
-        /* Front face */
-        { -s, -s,  s,  0,  0,  1,  0, 1, white },
-        {  s, -s,  s,  0,  0,  1,  1, 1, white },
-        {  s,  s,  s,  0,  0,  1,  1, 0, white },
-        { -s,  s,  s,  0,  0,  1,  0, 0, white },
-        /* Back face */
-        {  s, -s, -s,  0,  0, -1,  0, 1, white },
-        { -s, -s, -s,  0,  0, -1,  1, 1, white },
-        { -s,  s, -s,  0,  0, -1,  1, 0, white },
-        {  s,  s, -s,  0,  0, -1,  0, 0, white },
-        /* Top face */
-        { -s,  s,  s,  0,  1,  0,  0, 1, white },
-        {  s,  s,  s,  0,  1,  0,  1, 1, white },
-        {  s,  s, -s,  0,  1,  0,  1, 0, white },
-        { -s,  s, -s,  0,  1,  0,  0, 0, white },
-        /* Bottom face */
-        { -s, -s, -s,  0, -1,  0,  0, 1, white },
-        {  s, -s, -s,  0, -1,  0,  1, 1, white },
-        {  s, -s,  s,  0, -1,  0,  1, 0, white },
-        { -s, -s,  s,  0, -1,  0,  0, 0, white },
-        /* Right face */
-        {  s, -s,  s,  1,  0,  0,  0, 1, white },
-        {  s, -s, -s,  1,  0,  0,  1, 1, white },
-        {  s,  s, -s,  1,  0,  0,  1, 0, white },
-        {  s,  s,  s,  1,  0,  0,  0, 0, white },
-        /* Left face */
-        { -s, -s, -s, -1,  0,  0,  0, 1, white },
-        { -s, -s,  s, -1,  0,  0,  1, 1, white },
-        { -s,  s,  s, -1,  0,  0,  1, 0, white },
-        { -s,  s, -s, -1,  0,  0,  0, 0, white },
-    };
-
-    uint16_t indices[] = {
-        0,  1,  2,  0,  2,  3,   /* Front */
-        4,  5,  6,  4,  6,  7,   /* Back */
-        8,  9, 10,  8, 10, 11,   /* Top */
-       12, 13, 14, 12, 14, 15,   /* Bottom */
-       16, 17, 18, 16, 18, 19,   /* Right */
-       20, 21, 22, 20, 22, 23,   /* Left */
-    };
-
-    return engine3d_create_mesh((float*)vertices, 24, sizeof(Vertex3D), indices, 36);
-}
-
-EngineMesh engine3d_create_plane(float width, float height) {
-    float w = width * 0.5f;
-    float h = height * 0.5f;
-    uint32_t white = 0xFFFFFFFF;
-
-    Vertex3D vertices[] = {
-        { -w, 0, -h,  0, 1, 0,  0, 0, white },
-        {  w, 0, -h,  0, 1, 0,  1, 0, white },
-        {  w, 0,  h,  0, 1, 0,  1, 1, white },
-        { -w, 0,  h,  0, 1, 0,  0, 1, white },
-    };
-
-    uint16_t indices[] = { 0, 1, 2, 0, 2, 3 };
-
-    return engine3d_create_mesh((float*)vertices, 4, sizeof(Vertex3D), indices, 6);
-}
-
-EngineTexture engine3d_create_texture(int width, int height, const void* data) {
-    EngineTexture result = ENGINE_INVALID_HANDLE;
-    if (!data || width <= 0 || height <= 0) return result;
-
-    const bgfx::Memory* mem = bgfx::alloc(width * height * 4);
-    bx::memCopy(mem->data, data, width * height * 4);
-
-    bgfx::TextureHandle th = bgfx::createTexture2D(
-        width, height, false, 1,
-        bgfx::TextureFormat::RGBA8,
-        BGFX_TEXTURE_NONE | BGFX_SAMPLER_MIN_POINT | BGFX_SAMPLER_MAG_POINT,
-        mem
-    );
-
-    if (bgfx::isValid(th)) {
-        result.idx = th.idx;
-    }
-    return result;
-}
-
-void engine3d_destroy_texture(EngineTexture tex) {
-    bgfx::TextureHandle th = { tex.idx };
-    if (bgfx::isValid(th)) {
-        bgfx::destroy(th);
-    }
-}
-
-void engine3d_begin(EngineContext* ctx) {
-    if (!ctx || !ctx->initialized) return;
-
-    /* 프레임버퍼에 3D 렌더링 */
-    bgfx::setViewFrameBuffer(EngineContext::VIEW_3D, ctx->framebuffer);
-    bgfx::setViewRect(EngineContext::VIEW_3D, 0, 0, ctx->width, ctx->height);
-    bgfx::setViewTransform(EngineContext::VIEW_3D, ctx->viewMtx, ctx->projMtx);
-}
-
-void engine3d_clear(EngineContext* ctx, uint32_t rgba, float depth) {
-    if (!ctx || !ctx->initialized) return;
-    bgfx::setViewClear(EngineContext::VIEW_3D, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, rgba, depth, 0);
-    bgfx::touch(EngineContext::VIEW_3D);
-}
-
-void engine3d_draw_mesh(EngineContext* ctx, EngineMesh mesh, uint32_t color) {
-    if (!ctx || !ctx->initialized) return;
-    if (mesh.idx >= 256 || !g_meshes[mesh.idx].valid) return;
-
-    bgfx::setTransform(ctx->modelMtx);
-    bgfx::setVertexBuffer(0, g_meshes[mesh.idx].vbh);
-    bgfx::setIndexBuffer(g_meshes[mesh.idx].ibh);
-
-    /* 색상 유니폼 설정 (RGBA -> float4) */
-    float colorF[4] = {
-        ((color >> 24) & 0xFF) / 255.0f,
-        ((color >> 16) & 0xFF) / 255.0f,
-        ((color >> 8) & 0xFF) / 255.0f,
-        (color & 0xFF) / 255.0f
-    };
-    bgfx::setUniform(g_u_color, colorF);
-
-    /* params: x=useTexture(0), y=useLighting(1) */
-    float params[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
-    bgfx::setUniform(g_u_params, params);
-
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
-                 | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW);
-    bgfx::submit(EngineContext::VIEW_3D, g_program3d);
-}
-
-void engine3d_draw_mesh_textured(EngineContext* ctx, EngineMesh mesh, EngineTexture tex) {
-    if (!ctx || !ctx->initialized) return;
-    if (mesh.idx >= 256 || !g_meshes[mesh.idx].valid) return;
-
-    bgfx::setTransform(ctx->modelMtx);
-    bgfx::setVertexBuffer(0, g_meshes[mesh.idx].vbh);
-    bgfx::setIndexBuffer(g_meshes[mesh.idx].ibh);
-
-    /* 흰색 */
-    float colorF[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    bgfx::setUniform(g_u_color, colorF);
-
-    /* params: x=useTexture(1), y=useLighting(1) */
-    float params[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
-    bgfx::setUniform(g_u_params, params);
-
-    /* 텍스처 바인딩 */
-    bgfx::TextureHandle th = { tex.idx };
-    bgfx::setTexture(0, g_s_texColor, th);
-
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
-                 | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW);
-    bgfx::submit(EngineContext::VIEW_3D, g_program3d);
-}
-
-void engine3d_end(EngineContext* ctx) {
-    /* frame()은 engine_end_frame에서 호출됨 */
 }

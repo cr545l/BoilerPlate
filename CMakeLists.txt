@@ -87,29 +87,6 @@ target_link_libraries(EngineLib PRIVATE SDL2::SDL2-static bgfx bx bimg imgui_lib
 target_compile_definitions(EngineLib PRIVATE ENGINE_EXPORTS)
 
 # ============================================================
-# Shared Library (공유 메모리 + IPC 프로토콜)
-# ============================================================
-add_library(SharedLib STATIC
-    src/shared/shared_memory.c
-    src/shared/shared_memory.h
-    src/shared/ipc_protocol.c
-    src/shared/ipc_protocol.h
-)
-target_include_directories(SharedLib PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/shared
-)
-
-# ============================================================
-# UserCode DLL
-# ============================================================
-add_library(UserCode SHARED
-    src/usercode/usercode.cpp
-    src/usercode/usercode.h
-)
-target_link_libraries(UserCode PRIVATE EngineLib imgui_lib)
-target_compile_definitions(UserCode PRIVATE USERCODE_EXPORTS)
-
-# ============================================================
 # Editor.exe (SDL2 + ImGui) - bgfx는 EngineLib을 통해 사용
 # ============================================================
 add_executable(Editor
@@ -117,8 +94,6 @@ add_executable(Editor
 )
 target_link_libraries(Editor PRIVATE
     EngineLib
-    SharedLib
-    UserCode
     SDL2::SDL2-static
     imgui_lib
 )
@@ -126,20 +101,6 @@ target_include_directories(Editor PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
-)
-
-# ============================================================
-# Entry.exe (단일 프로세스)
-# ============================================================
-add_executable(Entry
-    src/entry/entry_main.cpp
-)
-target_link_libraries(Entry PRIVATE
-    EngineLib
-    UserCode
-)
-target_include_directories(Entry PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 # ============================================================
@@ -177,11 +138,6 @@ endif()
 
 # 엔진
 set_target_properties(EngineLib PROPERTIES FOLDER "Engine")
-set_target_properties(SharedLib PROPERTIES FOLDER "Engine")
-
-# 유저코드
-set_target_properties(UserCode PROPERTIES FOLDER "UserCode")
 
 # 실행파일
 set_target_properties(Editor PROPERTIES FOLDER "Executables")
-set_target_properties(Entry PROPERTIES FOLDER "Executables")
